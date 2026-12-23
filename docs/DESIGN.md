@@ -31,7 +31,9 @@
 | Gemini 进程 | `Gemini*` 进程 | 运行中 / 未运行 |
 | Connector 连接 | `netstat -ano -p tcp` 按 PID 过滤 | Connector 到代理端口的 Established 数；Gemini 公网 TCP 直连数 |
 
-总体状态：TUN 开启时提示“由 TUN 接管，无需本工具”；否则当系统代理开启、端口有监听、Argo 开关开启、环境变量与端口一致（且 Gemini 运行时 Connector 已连到该端口、公网直连为 0）时判为“已就绪”。
+Connector 出站判定：Gemini 运行时，若公网 TCP 直连数为 0 即视为正常（Connector 有到代理端口的 Established 时显示“已连到”；空闲无活动连接时显示“无活动连接、无直连泄漏”）；出现公网直连则判失败。netstat 失败时判警告。
+
+总体状态：TUN 开启时提示“由 TUN 接管，无需本工具”；否则当系统代理开启、端口有监听、TUN 关闭、Argo 开关开启、环境变量与端口一致（且 Gemini 运行时公网直连为 0）时判为“已就绪”。
 
 ## 4. 端口识别顺序
 
@@ -45,13 +47,12 @@
 
 - **应用 / 修复**：
   1. 校验端口；若端口未监听，弹确认提示（允许继续）。
-  2. 首次写入前记录原始状态到 `%LOCALAPPDATA%\GeminiProxyHelper\state.json`（原 env 三个变量的存在性与值；原 `sys_preferences.json` 是否存在及内容）。
-  3. 写用户级 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`；广播环境变量变更。
-  4. 合并写 `sys_preferences.json`：确保 `EnableProxyResolver=true`，保留其它已有键；写入前把原文件复制到备份目录。
-  5. 保存端口设置；刷新状态；提示重启 Gemini（如正在运行）。
-- **同步端口**：仅更新两条环境变量到当前识别的端口，并刷新状态；不覆盖 state 备份。
-- **重启 Gemini**（可选快捷按钮）：结束 `Gemini*` 进程后用资源管理器方式启动 `app-*\Gemini.exe`（取版本号最大者），使新环境生效。
-- **回滚**：确认后优先按 `state.json` 恢复原 env 与 sys_preferences；无 state 时兜底：删除三个 env 变量；若 sys_preferences 仅含本工具写入的 `EnableProxyResolver=true` 则删除文件，否则移除该键或置 false 并保留其它键。广播环境变量；提示重启 Gemini。
+  2. 写用户级 `HTTP_PROXY`、`HTTPS_PROXY` = `http://<host>:<port>`，`NO_PROXY=localhost,127.0.0.1,::1`；广播环境变量变更。
+  3. 合并写 `sys_preferences.json`：确保 `EnableProxyResolver=true`，保留其它已有键；写入前把原文件复制到备份目录，原子替换。
+  4. 保存端口设置；刷新状态；提示重启 Gemini（如正在运行）。
+- **同步端口**：与“应用”相同（同时刷新环境变量与原生开关、保存端口）；已去掉独立的“仅同步环境变量”分支，避免两处状态不一致。
+- **重启 Gemini**（单按钮，未运行时为“启动”）：结束 `Gemini` / `GeminiConnector` / `GeminiAppLauncher` / `GeminiCrashpadHandler` 进程后用资源管理器方式启动 `app-*\Gemini.exe`（取版本号最大者），使新环境生效。
+- **回滚**：确认后删除用户级 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`；删除 `sys_preferences.json` 的 `EnableProxyResolver` 键，若文件因此变空则删除该文件，否则保留其它键原样写回（写前备份）；广播环境变量；提示重启 Gemini。
 - **刷新**：重新执行全部状态检查。
 
 ## 6. i18n 与 CLI
@@ -63,8 +64,7 @@
 
 - 应用目录（发布）：`dist\GeminiProxyHelper.exe`；建议用户放到 `%LOCALAPPDATA%\GeminiProxyHelper\` 并建快捷方式（非必需）。
 - 运行时数据：`%LOCALAPPDATA%\GeminiProxyHelper\`
-  - `settings.json`：`{ "host": "...", "port": 7897, "language": "auto" }`
-  - `state.json`：首次应用前的原始状态
+  - `settings.json`：`{"Host": "127.0.0.1", "Port": 7897, "Language": "auto"}`
   - `backups\sys_preferences.<时间戳>.json`
   - `helper.log`：操作日志
 - 工具不写入 Gemini 安装目录。
@@ -75,8 +75,11 @@
 - 源码 `src\`；构建脚本 `build.ps1` 输出 `dist\GeminiProxyHelper.exe` 并打印 SHA-256。
 - 开源发布：不提交二进制到 git；Release 附 EXE、源码与 SHA-256；提醒未签名 EXE 可能触发 SmartScreen。
 
-## 9. 验证计划
+## 9. 验证记录（2026-12-24，本机 Clash Verge 7897 / TUN 关闭）
 
-- 无 UI 逻辑：系统代理字符串解析、Clash YAML 端口解析、sys_preferences 合并、回滚恢复。
-- 实机：GUI 状态全绿；端口变化时显示不一致；应用后（TUN 关）Connector Established 到 7897、公网 TCP=0；回滚后恢复原状。
-- CLI 模式：`--status` 输出预期；`--rollback` 后 env 与 sys_preferences 还原。
+- 构建：`build\build.ps1` 通过 `csc.exe` 编译成功，无警告，产物约 48 KB。
+- `--status`：应用状态下 7 项全绿、退出码 0；回滚后 Argo 与用户环境变量两项为 FAIL、退出码 1。
+- `--rollback` → `--apply` 往返：环境变量三项、`sys_preferences.json` 及备份均正确删除/重建。
+- `--sync-port --port 7898`：提示端口无监听并写入 7898；再 `--sync-port --port 7897` 恢复。
+- GUI：以无参数启动，主窗口标题“Gemini 代理助手”正常创建，关闭主窗口后进程退出码 0。
+- Connector 检查：Connector 空闲（无 Established）且公网直连 0 时判为正常；此前实测 Connector 经 `127.0.0.1:7897` 建连。
