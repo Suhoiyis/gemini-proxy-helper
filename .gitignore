@@ -1,0 +1,12 @@
+# build outputs
+dist/
+bin/
+obj/
+*.exe
+*.pdb
+*.dll
+
+# local tool data / logs
+*.log
+.DS_Store
+Thumbs.db
