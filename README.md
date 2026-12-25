@@ -5,7 +5,7 @@
 [![CI](https://github.com/Suhoiyis/gemini-proxy-helper/actions/workflows/ci.yml/badge.svg)](https://github.com/Suhoiyis/gemini-proxy-helper/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET%20Framework-4.x-512BD4?logo=dotnet&logoColor=white)](#从源码构建)
-[![Version](https://img.shields.io/badge/version-1.0.0-2ea44f)](docs/DESIGN.md)
+[![Version](https://img.shields.io/badge/version-0.1.0-2ea44f)](https://github.com/Suhoiyis/gemini-proxy-helper/releases/tag/v0.1.0)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)](#隐私与安全)
 [![Telemetry](https://img.shields.io/badge/telemetry-none-lightgrey)](#隐私与安全)
@@ -122,7 +122,7 @@ flowchart LR
 在 Gemini 运行状态下打开工具或执行 `GeminiProxyHelper.exe --status`，看到类似输出即为正常：
 
 ```text
-Gemini Proxy Helper v1.0
+Gemini Proxy Helper v0.1.0
 端口来源：系统代理（127.0.0.1:7897）
 [ OK ] 端口监听: 127.0.0.1:7897 有监听
 [ OK ] 系统代理: 已开启：127.0.0.1:7897
@@ -291,7 +291,7 @@ powershell -ExecutionPolicy Bypass -File build\build.ps1
 powershell -ExecutionPolicy Bypass -File build\test.ps1
 ```
 
-脚本会调用系统自带的 C# 编译器编译 `src\*.cs`，输出 `dist\GeminiProxyHelper.exe` 并打印文件大小与 SHA-256。当前 v1.0.0 的构建产物约 64 KB。
+脚本会调用系统自带的 C# 编译器编译 `src\*.cs`，输出 `dist\GeminiProxyHelper.exe` 并打印文件大小与 SHA-256。当前 v0.1.0 的构建产物约 64 KB。
 
 > 仓库不提交二进制文件（`.gitignore` 已忽略 `dist/`），正式发布时在 [Releases](https://github.com/Suhoiyis/gemini-proxy-helper/releases) 中附上 EXE 与对应 SHA-256。
 

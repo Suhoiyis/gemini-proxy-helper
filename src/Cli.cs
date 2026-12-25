@@ -149,7 +149,7 @@ namespace GeminiProxyHelper
                 string source = opts.Port.HasValue ? "manual" : det.Source;
                 StatusReport r = StatusCollector.Collect(host, port);
                 StringBuilder sb = new StringBuilder();
-                sb.AppendLine("Gemini Proxy Helper v1.0");
+                sb.AppendLine("Gemini Proxy Helper v0.1.0");
                 sb.AppendLine(L.F("SrcFormat", L.SourceLabel(source), host, port));
                 foreach (CheckItem item in r.Items)
                     sb.AppendLine(Tag(item.Level) + " " + item.Name + ": " + item.Detail);
