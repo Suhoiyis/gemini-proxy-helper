@@ -2,9 +2,11 @@
 
 **让 Gemini 桌面端（Windows）在关闭 TUN 的情况下，所有组件都经系统 HTTP 代理出站。**
 
+[![CI](https://github.com/Suhoiyis/gemini-proxy-helper/actions/workflows/ci.yml/badge.svg)](https://github.com/Suhoiyis/gemini-proxy-helper/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET%20Framework-4.x-512BD4?logo=dotnet&logoColor=white)](#从源码构建)
 [![Version](https://img.shields.io/badge/version-1.0.0-2ea44f)](docs/DESIGN.md)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)](#隐私与安全)
 [![Telemetry](https://img.shields.io/badge/telemetry-none-lightgrey)](#隐私与安全)
 
@@ -50,6 +52,34 @@ Gemini 桌面端并不是一个单一进程，它至少有三类会联网的组�
 
 这个工具把“让它们都走系统代理”变成三件事：**检查状态、一键应用 / 同步、一键回滚**，并且全部只用用户级配置完成。
 
+```mermaid
+flowchart LR
+    subgraph Desktop["Gemini 桌面端 (Windows)"]
+        UI["Electron / Chromium"]
+        Argo["原生 Argo (gemini_native.node)"]
+        Conn["GeminiConnector.exe (Go)"]
+    end
+
+    subgraph Config["仅用户级配置"]
+        WinINET["系统代理 (WinINET)"]
+        Prefs["sys_preferences.json\nEnableProxyResolver=true"]
+        Env["HKCU\\Environment\nHTTP_PROXY / HTTPS_PROXY / NO_PROXY"]
+    end
+
+    Proxy["本地 HTTP 代理\n例如 Clash Verge 127.0.0.1:7897"]
+    Helper["Gemini Proxy Helper"]
+
+    UI -->|原生读取| WinINET
+    Argo -->|读取| WinINET
+    Argo -.->|开关控制| Prefs
+    Conn -->|读取| Env
+    WinINET --> Proxy
+    Env --> Proxy
+    Helper -->|写入并备份| Prefs
+    Helper -->|写入并广播| Env
+    Helper -.->|只读检查一致| WinINET
+```
+
 ## 功能特性
 
 - **一眼看清现状**：一次性检查端口监听、系统代理、TUN 状态（识别 Clash Verge）、原生 Argo 开关、用户环境变量、Gemini 进程与 Connector 出站情况；全部正常时顶部横幅显示绿色结论。
@@ -75,7 +105,7 @@ Gemini 桌面端并不是一个单一进程，它至少有三类会联网的组�
 
 ### 方式一：使用预编译 EXE（推荐）
 
-1. 从 Releases 下载 `GeminiProxyHelper.exe`，并核对发布页给出的 SHA-256。
+1. 从 [Releases](https://github.com/Suhoiyis/gemini-proxy-helper/releases) 下载 `GeminiProxyHelper.exe`，并核对发布页给出的 SHA-256。
 2. 双击运行。工具会自动识别当前系统代理端口并完成状态检查。
 3. 若顶部不是绿色“已就绪”，点击 **「应用 / 修复」**。
 4. 若 Gemini 正在运行，按弹窗提示点击“是”让工具重启 Gemini；新启动的 Gemini 才会继承新的环境变量。
@@ -104,7 +134,7 @@ Gemini Proxy Helper v1.0
 总体 / Overall: 已就绪 / READY
 ```
 
-判断标准：**没有出现 `[FAIL]` 行**，且 Gemini 的 TCP 连接里没有公网直连。
+判断标准：**没有出现 `[FAIL]` 或 `[WARN]` 行**（TUN 开启或 TCP 连接表读取失败也会判定为未就绪，返回退出码 `1`），且 Gemini 的活跃 IPv4 / IPv6 TCP 连接里没有公网直连。
 
 ## 界面一览
 
@@ -116,7 +146,7 @@ Gemini Proxy Helper v1.0
 | 状态清单 | 7 项检查，每项带 `●` 颜色标记与具体细节（端口、地址、进程数等） |
 | 代理端口 | 自动识别出的端口，可手动修改；右侧显示端口来源（系统代理 / Clash 配置 / 上次使用 / 默认 / 手动） |
 | 操作按钮 | 「应用 / 修复」「回滚 / 关闭」「刷新状态」「重启 Gemini」（未运行时显示“启动 Gemini”） |
-| 操作记录 | 带时间戳的操作与状态变化记录；同时写入日志文件 |
+| 操作记录 | 界面显示带时间戳的状态与操作事件；应用 / 同步 / 回滚 / 重启及异常会写入 `helper.log` |
 | 底栏 | 版本、数据目录说明，以及中 / 英语言切换 |
 
 关闭窗口即退出进程：不驻留托盘、不后台运行、不开机自启。
@@ -128,7 +158,7 @@ Gemini Proxy Helper v1.0
 ```text
 GeminiProxyHelper.exe                               打开窗口
 GeminiProxyHelper.exe --help                        显示用法
-GeminiProxyHelper.exe --status    [--port N] [--lang zh|en] [--out FILE]
+GeminiProxyHelper.exe --status    [--port N] [--host H] [--lang zh|en] [--out FILE]
 GeminiProxyHelper.exe --apply     [--port N] [--host H] [--lang zh|en] [--out FILE]
 GeminiProxyHelper.exe --sync-port [--port N] [--host H] [--lang zh|en] [--out FILE]
 GeminiProxyHelper.exe --rollback  [--lang zh|en] [--out FILE]
@@ -159,7 +189,7 @@ GeminiProxyHelper.exe --rollback  [--lang zh|en] [--out FILE]
 .\GeminiProxyHelper.exe --status --out "$env:TEMP\gph-status.txt"
 ```
 
-> 提示：命令行输出通过附加父控制台显示；若在脚本或计划任务中拿不到输出，请使用 `--out FILE`。
+> 提示：交互式控制台使用 `WriteConsoleW` 直接输出 Unicode（中文 GBK 控制台下不乱码），管道或重定向时直接写入 UTF-8；在无控制台的脚本或计划任务中可使用 `--out FILE`。
 
 ## 工作原理
 
@@ -261,33 +291,39 @@ powershell -ExecutionPolicy Bypass -File build\build.ps1
 powershell -ExecutionPolicy Bypass -File build\test.ps1
 ```
 
-脚本会调用系统自带的 C# 编译器编译 `src\*.cs`，输出 `dist\GeminiProxyHelper.exe` 并打印文件大小与 SHA-256。当前 v1.0.0 的构建产物约 48 KB。
+脚本会调用系统自带的 C# 编译器编译 `src\*.cs`，输出 `dist\GeminiProxyHelper.exe` 并打印文件大小与 SHA-256。当前 v1.0.0 的构建产物约 64 KB。
 
-> 仓库不提交二进制文件（`.gitignore` 已忽略 `dist/`），正式发布时在 Releases 中附上 EXE 与对应 SHA-256。
+> 仓库不提交二进制文件（`.gitignore` 已忽略 `dist/`），正式发布时在 [Releases](https://github.com/Suhoiyis/gemini-proxy-helper/releases) 中附上 EXE 与对应 SHA-256。
 
 ## 项目结构
 
 ```text
 gemini-proxy-helper/
+├─ .github/workflows/
+│  └─ ci.yml                Windows CI：自动测试、构建与 CLI 冒烟验证
 ├─ src/                     C# 源码（WinForms，零第三方依赖）
-│  ├─ Program.cs            入口：无参数进 GUI，带参数走 CLI
-│  ├─ MainForm.cs           主窗口与交互
-│  ├─ Cli.cs                命令行解析与输出
+│  ├─ Program.cs            入口：无参数进 GUI，带参数走 CLI（含全局异常日志）
+│  ├─ MainForm.cs           主窗口与异步交互（HiDPI 自适应、控件池复用）
+│  ├─ Cli.cs                命令行解析与 Unicode / UTF-8 输出
 │  ├─ Ops.cs                应用 / 回滚 / 重启 Gemini
 │  ├─ ConfigOps.cs          环境变量与 sys_preferences.json 读写、备份
-│  ├─ ProxyCore.cs          系统代理读取、端口识别、TUN 状态、监听探测
+│  ├─ ProxyCore.cs          系统代理读取、端口识别、TUN 状态、IPv4/IPv6 监听探测
 │  ├─ StatusCollector.cs    状态检查项汇总与总体判定
-│  ├─ GeminiProbe.cs        进程与 TCP 连接表分析
+│  ├─ GeminiProbe.cs        进程与 Windows TCP 连接表分析（IPv4 + IPv6）
 │  ├─ Strings.cs            中英双语文案
 │  ├─ Models.cs             数据模型、设置与日志
 │  └─ AssemblyInfo.cs       程序集信息
+├─ tests/
+│  └─ Tests.cs              零依赖单元测试套件
 ├─ build/
 │  ├─ build.ps1             一键构建脚本
+│  ├─ test.ps1              单元测试编译运行脚本（/warn:4 /warnaserror）
 │  └─ app.manifest          DPI 感知与执行级别清单（asInvoker）
 ├─ docs/
 │  └─ DESIGN.md             设计说明：状态判定规则、操作语义、验证记录
 ├─ dist/                    构建输出（已 gitignore）
 ├─ .gitignore
+├─ LICENSE
 └─ README.md
 ```
 
@@ -297,7 +333,7 @@ gemini-proxy-helper/
 
 - **反馈问题**：请附上 `GeminiProxyHelper.exe --status --out status.txt` 的输出、Windows 版本、Gemini 版本与代理客户端版本；提交前请自行移除不希望公开的信息。
 - **修改代码**：保持零第三方依赖与只写用户级配置的边界；改动状态判定或操作语义时，请同步更新 `docs/DESIGN.md` 与 `README.md`。
-- **构建验证**：提交前请至少运行一次 `build\build.ps1`，并在本机确认 `--status` 与 GUI 正常。
+- **构建与测试**：提交前请至少运行 `build\test.ps1` 与 `build\build.ps1`，并在本机确认 `--status` 与 GUI 正常。
 
 ## 免责声明
 
@@ -305,4 +341,4 @@ gemini-proxy-helper/
 
 ## 许可
 
-尚未指定开源许可证；在仓库补充 `LICENSE` 文件前，默认保留所有权利。首次公开发布前将补充正式许可证。
+本项目采用 [MIT License](LICENSE) 开源。

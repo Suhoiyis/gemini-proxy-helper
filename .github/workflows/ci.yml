@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run unit tests
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File build\test.ps1
+
+      - name: Build EXE
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File build\build.ps1
+
+      - name: CLI smoke test
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD 'dist\GeminiProxyHelper.exe'
+          function Assert-Exit($argList, $expected) {
+            $p = Start-Process -FilePath $exe -ArgumentList $argList -Wait -PassThru -NoNewWindow
+            if ($p.ExitCode -ne $expected) {
+              throw "Expected exit code $expected for '$($argList -join ' ')', got $($p.ExitCode)"
+            }
+          }
+          Assert-Exit @('--help') 0
+          Assert-Exit @('--status', '--port', '99999') 2
+          Assert-Exit @('--help', '--unknown') 2
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GeminiProxyHelper-win-anycpu
+          path: dist/GeminiProxyHelper.exe

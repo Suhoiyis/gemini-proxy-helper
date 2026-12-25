@@ -46,9 +46,9 @@ Connector 出站判定：Gemini 运行时，若公网活跃 TCP 直连数为 0 �
 ## 5. 操作语义
 
 - **应用 / 修复**：
-  1. 校验端口；若端口未监听，弹确认提示（允许继续）。
-  2. 写用户级 `HTTP_PROXY`、`HTTPS_PROXY` = `http://<host>:<port>`，`NO_PROXY=localhost,127.0.0.1,::1`；广播环境变量变更。
-  3. 合并写 `sys_preferences.json`：确保 `EnableProxyResolver=true`，保留其它已有键；写入前把原文件复制到备份目录，原子替换。
+  1. 校验端口（1-65535）与主机格式；若端口未监听，弹确认提示（允许继续）。
+  2. 先合并写 `sys_preferences.json`：确保 `EnableProxyResolver=true`，保留其它已有键；写入前强制将原文件复制到备份目录（备份失败中止写入），并通过临时文件原子替换（`finally` 清理临时文件）。
+  3. 再直接写用户级注册表 `HKCU\Environment` 的 `HTTP_PROXY`、`HTTPS_PROXY` = `http://<host>:<port>`，`NO_PROXY=localhost,127.0.0.1,::1`，最后仅广播一次 `WM_SETTINGCHANGE("Environment")`（1500ms 超时）。
   4. 保存端口设置；刷新状态；提示重启 Gemini（如正在运行）。
 - **同步端口**：与“应用”相同（同时刷新环境变量与原生开关、保存端口）；已去掉独立的“仅同步环境变量”分支，避免两处状态不一致。
 - **重启 Gemini**（单按钮，未运行时为“启动”）：结束 `Gemini` / `GeminiConnector` / `GeminiAppLauncher` / `GeminiCrashpadHandler` 进程后用资源管理器方式启动 `app-*\Gemini.exe`（取版本号最大者），使新环境生效。
@@ -58,7 +58,7 @@ Connector 出站判定：Gemini 运行时，若公网活跃 TCP 直连数为 0 �
 ## 6. i18n 与 CLI
 
 - UI：默认跟随系统界面语言（zh-CN 用中文，其它用英文），设置里可手动切换并保存。
-- CLI（为将来定时/自动化预留）：`--status`、`--apply`、`--sync-port`、`--rollback`；无参数启动 GUI。GUI 子系统下通过 `AttachConsole` 写标准输出。
+- CLI（为将来定时/自动化预留）：`--status`、`--apply`、`--sync-port`、`--rollback`、`--help`（支持 `--port`、`--host`、`--lang`、`--out`）；无参数启动 GUI。交互控制台通过 `AttachConsole` + `WriteConsoleW`（UTF-16）输出，管道/重定向场景直接写 UTF-8 到标准输出句柄，避免中文 GBK 控制台乱码。
 
 ## 7. 文件与数据
 
@@ -83,3 +83,9 @@ Connector 出站判定：Gemini 运行时，若公网活跃 TCP 直连数为 0 �
 - `--sync-port --port 7898`：提示端口无监听并写入 7898；再 `--sync-port --port 7897` 恢复。
 - GUI：以无参数启动，主窗口标题“Gemini 代理助手”正常创建，关闭主窗口后进程退出码 0。
 - Connector 检查：Connector 空闲（无 Established）且公网直连 0 时判为正常；此前实测 Connector 经 `127.0.0.1:7897` 建连。
+
+### 复审修复验证（2026-12-25）
+
+- 单元测试：`build\test.ps1` 在 `/warn:4 /warnaserror` 下编译通过，14/14 用例通过（含本机 `GetExtendedTcpTable` IPv4/IPv6 冒烟测试）。
+- 构建：`build\build.ps1` 编译成功，无警告，产物约 64 KB（`dist\build.rsp` 已移至临时目录并自动清理）。
+- CLI：`--help` 返回 `0`；`--status --lang zh/en` 在 stdout 重定向下无乱码且首次无配置文件时正确显示“默认值”；非法端口（`99999`）、非法语言（`fr`）、多子命令冲突、`--help --unknown` 均返回 `2`；`--out` 写入失败返回 `1`。
