@@ -47,21 +47,19 @@ namespace GeminiProxyHelper
 
     public static class Js
     {
-        private static readonly JavaScriptSerializer Serializer = new JavaScriptSerializer();
-
         public static Dictionary<string, object> ParseObject(string json)
         {
-            return Serializer.Deserialize<Dictionary<string, object>>(json);
+            return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
         }
 
         public static string Serialize(object value)
         {
-            return Serializer.Serialize(value);
+            return new JavaScriptSerializer().Serialize(value);
         }
 
         public static T Deserialize<T>(string json)
         {
-            return Serializer.Deserialize<T>(json);
+            return new JavaScriptSerializer().Deserialize<T>(json);
         }
     }
 
@@ -71,19 +69,31 @@ namespace GeminiProxyHelper
         public int Port = 7897;
         public string Language = "auto";
 
+        [ScriptIgnore]
+        public bool LoadedFromFile;
+
         public static Settings Load()
+        {
+            return Load(AppPaths.SettingsFile);
+        }
+
+        public static Settings Load(string filePath)
         {
             Settings s = new Settings();
             try
             {
-                if (File.Exists(AppPaths.SettingsFile))
+                if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
                 {
-                    string text = File.ReadAllText(AppPaths.SettingsFile, Encoding.UTF8);
+                    string text = File.ReadAllText(filePath, Encoding.UTF8);
                     Settings loaded = Js.Deserialize<Settings>(text);
                     if (loaded != null)
                     {
                         if (!string.IsNullOrWhiteSpace(loaded.Host)) s.Host = loaded.Host.Trim();
-                        if (loaded.Port >= 1 && loaded.Port <= 65535) s.Port = loaded.Port;
+                        if (loaded.Port >= 1 && loaded.Port <= 65535)
+                        {
+                            s.Port = loaded.Port;
+                            s.LoadedFromFile = true;
+                        }
                         if (!string.IsNullOrWhiteSpace(loaded.Language)) s.Language = loaded.Language.Trim();
                     }
                 }
@@ -97,10 +107,17 @@ namespace GeminiProxyHelper
 
         public void Save()
         {
+            Save(AppPaths.SettingsFile);
+        }
+
+        public void Save(string filePath)
+        {
             try
             {
-                Directory.CreateDirectory(AppPaths.DataDir);
-                File.WriteAllText(AppPaths.SettingsFile, Js.Serialize(this), new UTF8Encoding(false));
+                string dir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(filePath, Js.Serialize(this), new UTF8Encoding(false));
+                LoadedFromFile = true;
             }
             catch (Exception ex)
             {

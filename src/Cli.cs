@@ -6,10 +6,50 @@ using System.Text;
 
 namespace GeminiProxyHelper
 {
+    public class CliOptions
+    {
+        public string Command;
+        public int? Port;
+        public string Host;
+        public string OutFile;
+        public string Lang;
+        public bool BadArg;
+    }
+
     public static class Cli
     {
-        [DllImport("kernel32.dll")]
+        private const int STD_OUTPUT_HANDLE = -11;
+        private const uint FILE_TYPE_DISK = 1;
+        private const uint FILE_TYPE_CHAR = 2;
+        private const uint FILE_TYPE_PIPE = 3;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool AttachConsole(int dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool FreeConsole();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr GetStdHandle(int nStdHandle);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint GetFileType(IntPtr hFile);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool WriteConsoleW(
+            IntPtr hConsoleOutput,
+            string lpBuffer,
+            uint nNumberOfCharsToWrite,
+            out uint lpNumberOfCharsWritten,
+            IntPtr lpReserved);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool WriteFile(
+            IntPtr hFile,
+            byte[] lpBuffer,
+            uint nNumberOfBytesToWrite,
+            out uint lpNumberOfBytesWritten,
+            IntPtr lpOverlapped);
 
         public static bool ResolveZh(string language)
         {
@@ -18,52 +58,95 @@ namespace GeminiProxyHelper
             return CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
         }
 
-        public static int Run(string[] args)
+        public static CliOptions ParseArgs(string[] args)
         {
-            string cmd = null;
-            int? portArg = null;
-            string hostArg = null;
-            string outFile = null;
-            string langArg = null;
-            bool badArg = false;
+            CliOptions opts = new CliOptions();
+            if (args == null)
+            {
+                opts.BadArg = true;
+                return opts;
+            }
 
             for (int i = 0; i < args.Length; i++)
             {
-                string a = args[i].ToLowerInvariant();
-                if (a == "--status") cmd = "status";
-                else if (a == "--apply") cmd = "apply";
-                else if (a == "--sync-port") cmd = "sync";
-                else if (a == "--rollback") cmd = "rollback";
-                else if (a == "--help" || a == "-h") cmd = "help";
-                else if (a == "--port" && i + 1 < args.Length)
+                string raw = args[i] ?? "";
+                string a = raw.ToLowerInvariant();
+                if (a == "--status" || a == "--apply" || a == "--sync-port" || a == "--rollback" || a == "--help" || a == "-h")
                 {
-                    int p;
-                    if (int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out p)) portArg = p;
-                    else badArg = true;
+                    if (opts.Command != null)
+                    {
+                        opts.BadArg = true;
+                    }
+                    else if (a == "--status") opts.Command = "status";
+                    else if (a == "--apply") opts.Command = "apply";
+                    else if (a == "--sync-port") opts.Command = "sync";
+                    else if (a == "--rollback") opts.Command = "rollback";
+                    else opts.Command = "help";
                 }
-                else if (a == "--host" && i + 1 < args.Length) hostArg = args[++i];
-                else if (a == "--out" && i + 1 < args.Length) outFile = args[++i];
-                else if (a == "--lang" && i + 1 < args.Length) langArg = args[++i];
-                else badArg = true;
+                else if (a == "--port")
+                {
+                    if (i + 1 >= args.Length) { opts.BadArg = true; break; }
+                    int p;
+                    if (int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out p) && p >= 1 && p <= 65535)
+                        opts.Port = p;
+                    else
+                        opts.BadArg = true;
+                }
+                else if (a == "--host")
+                {
+                    if (i + 1 >= args.Length) { opts.BadArg = true; break; }
+                    string h = args[++i];
+                    if (ProxyCore.IsValidHost(h)) opts.Host = h.Trim();
+                    else opts.BadArg = true;
+                }
+                else if (a == "--out")
+                {
+                    if (i + 1 >= args.Length) { opts.BadArg = true; break; }
+                    string f = args[++i];
+                    if (!string.IsNullOrWhiteSpace(f)) opts.OutFile = f;
+                    else opts.BadArg = true;
+                }
+                else if (a == "--lang")
+                {
+                    if (i + 1 >= args.Length) { opts.BadArg = true; break; }
+                    string l = (args[++i] ?? "").Trim().ToLowerInvariant();
+                    if (l == "zh" || l == "en" || l == "auto") opts.Lang = l;
+                    else opts.BadArg = true;
+                }
+                else
+                {
+                    opts.BadArg = true;
+                }
             }
+            return opts;
+        }
 
+        public static int Run(string[] args)
+        {
+            CliOptions opts = ParseArgs(args);
             Settings settings = Settings.Load();
-            L.Zh = ResolveZh(string.IsNullOrEmpty(langArg) ? settings.Language : langArg);
+            L.Zh = ResolveZh(string.IsNullOrEmpty(opts.Lang) ? settings.Language : opts.Lang);
 
-            if (cmd == null || cmd == "help" || badArg)
+            if (opts.BadArg || opts.Command == null)
             {
-                WriteOutput(L.T("CliUsage"), outFile);
-                return cmd == "help" ? 0 : 2;
+                WriteOutput(L.T("CliUsage"), opts.OutFile);
+                return 2;
             }
 
-            if (settings.Port < 1) settings.Port = 7897;
+            if (opts.Command == "help")
+            {
+                bool ok = WriteOutput(L.T("CliUsage"), opts.OutFile);
+                return ok ? 0 : 1;
+            }
+
+            if (settings.Port < 1 || settings.Port > 65535) settings.Port = 7897;
             PortDetection det = ProxyCore.DetectPort(settings);
 
-            if (cmd == "status")
+            if (opts.Command == "status")
             {
-                string host = string.IsNullOrWhiteSpace(hostArg) ? det.Host : hostArg;
-                int port = portArg.HasValue ? portArg.Value : det.Port;
-                string source = portArg.HasValue ? "manual" : det.Source;
+                string host = string.IsNullOrWhiteSpace(opts.Host) ? det.Host : opts.Host;
+                int port = opts.Port.HasValue ? opts.Port.Value : det.Port;
+                string source = opts.Port.HasValue ? "manual" : det.Source;
                 StatusReport r = StatusCollector.Collect(host, port);
                 StringBuilder sb = new StringBuilder();
                 sb.AppendLine("Gemini Proxy Helper v1.0");
@@ -72,27 +155,27 @@ namespace GeminiProxyHelper
                     sb.AppendLine(Tag(item.Level) + " " + item.Name + ": " + item.Detail);
                 if (r.TunOn) sb.AppendLine(L.T("CliOverallTun"));
                 else sb.AppendLine(L.T(r.Ready ? "CliOverallReady" : "CliOverallNotReady"));
-                WriteOutput(sb.ToString(), outFile);
-                return r.Ready ? 0 : 1;
+                bool wrote = WriteOutput(sb.ToString(), opts.OutFile);
+                return (wrote && r.Ready) ? 0 : 1;
             }
 
-            if (cmd == "apply" || cmd == "sync")
+            if (opts.Command == "apply" || opts.Command == "sync")
             {
-                string host = string.IsNullOrWhiteSpace(hostArg) ? det.Host : hostArg;
-                int port = portArg.HasValue ? portArg.Value : det.Port;
+                string host = string.IsNullOrWhiteSpace(opts.Host) ? det.Host : opts.Host;
+                int port = opts.Port.HasValue ? opts.Port.Value : det.Port;
                 StringBuilder sb = new StringBuilder();
                 if (!ProxyCore.IsListening(host, port)) sb.AppendLine(L.F("CliPortNotListening", port));
                 OpResult res = Ops.Apply(settings, host, port, true);
                 sb.AppendLine(res.Message);
-                WriteOutput(sb.ToString(), outFile);
-                return res.Ok ? 0 : 1;
+                bool wrote = WriteOutput(sb.ToString(), opts.OutFile);
+                return (wrote && res.Ok) ? 0 : 1;
             }
 
-            if (cmd == "rollback")
+            if (opts.Command == "rollback")
             {
                 OpResult res = Ops.Rollback();
-                WriteOutput(res.Message + Environment.NewLine, outFile);
-                return res.Ok ? 0 : 1;
+                bool wrote = WriteOutput(res.Message, opts.OutFile);
+                return (wrote && res.Ok) ? 0 : 1;
             }
 
             return 2;
@@ -106,24 +189,80 @@ namespace GeminiProxyHelper
             return "[INFO]";
         }
 
-        private static void WriteOutput(string text, string outFile)
+        private static void WriteToConsoleOrHandle(string text)
         {
-            if (!string.IsNullOrEmpty(outFile))
-            {
-                try { File.WriteAllText(outFile, text, new UTF8Encoding(false)); }
-                catch { }
-            }
+            string line = text ?? "";
+            if (!line.EndsWith(Environment.NewLine, StringComparison.Ordinal))
+                line = line + Environment.NewLine;
+
+            bool attached = false;
             try
             {
-                AttachConsole(-1);
-                using (Stream stdout = Console.OpenStandardOutput())
+                IntPtr invalid = new IntPtr(-1);
+                IntPtr hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+                uint ftype = (hOut != IntPtr.Zero && hOut != invalid) ? GetFileType(hOut) : 0;
+
+                if (ftype == FILE_TYPE_DISK || ftype == FILE_TYPE_PIPE)
                 {
-                    byte[] bytes = new UTF8Encoding(false).GetBytes(text + Environment.NewLine);
-                    stdout.Write(bytes, 0, bytes.Length);
-                    stdout.Flush();
+                    byte[] utf8 = new UTF8Encoding(false).GetBytes(line);
+                    uint written;
+                    WriteFile(hOut, utf8, (uint)utf8.Length, out written, IntPtr.Zero);
+                    return;
+                }
+
+                if (ftype != FILE_TYPE_CHAR)
+                {
+                    attached = AttachConsole(-1);
+                    hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+                    ftype = (hOut != IntPtr.Zero && hOut != invalid) ? GetFileType(hOut) : 0;
+                }
+
+                if (hOut != IntPtr.Zero && hOut != invalid)
+                {
+                    if (ftype == FILE_TYPE_CHAR)
+                    {
+                        uint written;
+                        WriteConsoleW(hOut, line, (uint)line.Length, out written, IntPtr.Zero);
+                    }
+                    else
+                    {
+                        byte[] utf8 = new UTF8Encoding(false).GetBytes(line);
+                        uint written;
+                        WriteFile(hOut, utf8, (uint)utf8.Length, out written, IntPtr.Zero);
+                    }
                 }
             }
             catch { }
+            finally
+            {
+                if (attached)
+                {
+                    try { FreeConsole(); } catch { }
+                }
+            }
+        }
+
+        private static bool WriteOutput(string text, string outFile)
+        {
+            bool ok = true;
+            string consoleText = text ?? "";
+            if (!string.IsNullOrEmpty(outFile))
+            {
+                try
+                {
+                    string dir = Path.GetDirectoryName(outFile);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    File.WriteAllText(outFile, consoleText, new UTF8Encoding(false));
+                }
+                catch (Exception ex)
+                {
+                    ok = false;
+                    string err = L.F("CliOutFailed", ex.Message);
+                    consoleText = consoleText.Length == 0 ? err : (consoleText.TrimEnd('\r', '\n') + Environment.NewLine + err);
+                }
+            }
+            WriteToConsoleOrHandle(consoleText);
+            return ok;
         }
     }
 }

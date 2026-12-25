@@ -17,6 +17,10 @@ if (-not (Test-Path $csc)) {
 
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $outFile = Join-Path $outDir 'GeminiProxyHelper.exe'
+$staleRsp = Join-Path $outDir 'build.rsp'
+if (Test-Path $staleRsp) {
+    Remove-Item -Path $staleRsp -Force
+}
 
 $sources = Get-ChildItem -Path $srcDir -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName }
 
@@ -43,13 +47,20 @@ if (Test-Path $manifest) {
 }
 $argsList += @($sources)
 
-$rsp = Join-Path $outDir 'build.rsp'
-$lines = $argsList | ForEach-Object { '"' + $_ + '"' }
-[System.IO.File]::WriteAllLines($rsp, $lines, (New-Object System.Text.UTF8Encoding($false)))
+$rsp = [System.IO.Path]::GetTempFileName()
+try {
+    $lines = $argsList | ForEach-Object { '"' + $_ + '"' }
+    [System.IO.File]::WriteAllLines($rsp, $lines, (New-Object System.Text.UTF8Encoding($false)))
 
-& $csc ('@' + $rsp)
-if ($LASTEXITCODE -ne 0) {
-    throw ('csc failed with exit code ' + $LASTEXITCODE)
+    & $csc ('@' + $rsp)
+    if ($LASTEXITCODE -ne 0) {
+        throw ('csc failed with exit code ' + $LASTEXITCODE)
+    }
+}
+finally {
+    if (Test-Path $rsp) {
+        Remove-Item -Path $rsp -Force
+    }
 }
 
 $hash = (Get-FileHash -Path $outFile -Algorithm SHA256).Hash

@@ -22,18 +22,18 @@
 
 | 检查 | 来源 | 判定 |
 |---|---|---|
-| 系统代理 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable` / `ProxyServer` | 开启且可解析出 host:port |
+| 系统代理 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable` / `ProxyServer` | 开启、可解析出 host:port，且与当前目标 host:port 一致 |
 | 有效端口 | 见第 4 节 | 1-65535 |
 | 端口监听 | TCP connect 127.0.0.1:port（短超时） | 能连上 |
 | TUN（可选，Clash Verge） | `verge.yaml` 的 `enable_tun_mode`，兜底 `clash-verge.yaml` 的 `tun.enable` | On / Off / Unknown |
 | 原生 Argo 开关 | `%LOCALAPPDATA%\Google\Gemini\Config\sys_preferences.json` | `EnableProxyResolver == true` |
 | 环境变量 | 用户级 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | 与有效端口一致且 `NO_PROXY` 含本机回环 |
-| Gemini 进程 | `Gemini*` 进程 | 运行中 / 未运行 |
-| Connector 连接 | `netstat -ano -p tcp` 按 PID 过滤 | Connector 到代理端口的 Established 数；Gemini 公网 TCP 直连数 |
+| Gemini 进程 | `Gemini` / `GeminiConnector` / `GeminiAppLauncher` / `GeminiCrashpadHandler` | 运行中 / 未运行 |
+| Connector 连接 | Windows TCP 连接表（`GetExtendedTcpTable`，IPv4 + IPv6）按 PID 过滤 | Connector 到目标代理的 Established 数；Gemini 公网活跃 TCP 直连数（`ESTABLISHED` / `SYN_SENT`） |
 
-Connector 出站判定：Gemini 运行时，若公网 TCP 直连数为 0 即视为正常（Connector 有到代理端口的 Established 时显示“已连到”；空闲无活动连接时显示“无活动连接、无直连泄漏”）；出现公网直连则判失败。netstat 失败时判警告。
+Connector 出站判定：Gemini 运行时，若公网活跃 TCP 直连数为 0 即视为正常（Connector 有到目标代理的 Established 时显示“已连到”；空闲无活动连接时显示“无活动连接、无直连泄漏”）；出现公网直连则判失败。TCP 连接表查询失败时判警告并计入待处理项（阻止就绪）。
 
-总体状态：TUN 开启时提示“由 TUN 接管，无需本工具”；否则当系统代理开启、端口有监听、TUN 关闭、Argo 开关开启、环境变量与端口一致（且 Gemini 运行时公网直连为 0）时判为“已就绪”。
+总体状态：TUN 开启时提示“由 TUN 接管，无需本工具”；否则当系统代理开启且与目标 host:port 一致、端口有监听、TUN 未开启（off 或 unknown）、Argo 开关开启、环境变量与端口一致（且 Gemini 运行时 TCP 连接表查询成功、公网活跃直连为 0）时判为“已就绪”。
 
 ## 4. 端口识别顺序
 

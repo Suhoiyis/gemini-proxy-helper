@@ -9,14 +9,27 @@ namespace GeminiProxyHelper
     {
         public static bool GeminiRunning()
         {
-            try
+            foreach (string name in GeminiProbeRunner.ProcessNames)
             {
-                return Process.GetProcessesByName("Gemini").Length > 0;
+                Process[] procs = null;
+                try
+                {
+                    procs = Process.GetProcessesByName(name);
+                    if (procs.Length > 0) return true;
+                }
+                catch { }
+                finally
+                {
+                    if (procs != null)
+                    {
+                        for (int i = 0; i < procs.Length; i++)
+                        {
+                            try { procs[i].Dispose(); } catch { }
+                        }
+                    }
+                }
             }
-            catch
-            {
-                return false;
-            }
+            return false;
         }
 
         public static string FindGeminiExe()
@@ -53,17 +66,20 @@ namespace GeminiProxyHelper
         public static OpResult Apply(Settings settings, string host, int port, bool saveSettings)
         {
             if (port < 1 || port > 65535) return OpResult.Fail(L.T("MsgInvalidPort"));
+            string h = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
+            if (!ProxyCore.IsValidHost(h)) return OpResult.Fail(L.T("MsgInvalidHost"));
             try
             {
-                ConfigOps.ApplyEnv(host, port);
+                // Validate and update sys_preferences.json first so a corrupt file never leaves half-applied env vars.
                 ConfigOps.ApplyArgo();
+                ConfigOps.ApplyEnv(h, port);
                 if (saveSettings && settings != null)
                 {
-                    settings.Host = host;
+                    settings.Host = h;
                     settings.Port = port;
                     settings.Save();
                 }
-                string url = ProxyCore.ProxyUrl(host, port);
+                string url = ProxyCore.ProxyUrl(h, port);
                 Log.Write("Applied: env -> " + url + ", sys_preferences EnableProxyResolver=true");
                 return OpResult.Good(L.T("MsgApplied"));
             }
@@ -77,9 +93,9 @@ namespace GeminiProxyHelper
         public static OpResult Rollback()
         {
             string err = "";
-            try { ConfigOps.RemoveEnv(); }
-            catch (Exception ex) { err += ex.Message; }
             try { ConfigOps.RollbackArgo(); }
+            catch (Exception ex) { err += ex.Message; }
+            try { ConfigOps.RemoveEnv(); }
             catch (Exception ex) { err += " " + ex.Message; }
             if (err.Trim().Length > 0)
             {
@@ -96,19 +112,39 @@ namespace GeminiProxyHelper
             if (string.IsNullOrEmpty(exe)) return OpResult.Fail(L.T("MsgGeminiNotInstalled"));
             try
             {
-                string[] names = new string[] { "Gemini", "GeminiConnector", "GeminiAppLauncher", "GeminiCrashpadHandler" };
-                foreach (string n in names)
+                bool killedAny = false;
+                foreach (string n in GeminiProbeRunner.ProcessNames)
                 {
-                    foreach (Process p in Process.GetProcessesByName(n))
+                    Process[] procs = null;
+                    try
                     {
-                        try { p.Kill(); } catch { }
-                        p.Dispose();
+                        procs = Process.GetProcessesByName(n);
+                        foreach (Process p in procs)
+                        {
+                            try
+                            {
+                                p.Kill();
+                                killedAny = true;
+                                p.WaitForExit(3000);
+                            }
+                            catch { }
+                        }
+                    }
+                    finally
+                    {
+                        if (procs != null)
+                        {
+                            for (int i = 0; i < procs.Length; i++)
+                            {
+                                try { procs[i].Dispose(); } catch { }
+                            }
+                        }
                     }
                 }
-                Thread.Sleep(1800);
+                if (killedAny) Thread.Sleep(500);
                 ProcessStartInfo psi = new ProcessStartInfo("explorer.exe", "\"" + exe + "\"");
                 psi.UseShellExecute = true;
-                Process.Start(psi);
+                using (Process started = Process.Start(psi)) { }
                 Log.Write("Restarted Gemini: " + exe);
                 return OpResult.Good(L.T("MsgRestarted"));
             }

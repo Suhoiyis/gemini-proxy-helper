@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Globalization;
 
 namespace GeminiProxyHelper
 {
@@ -8,23 +6,47 @@ namespace GeminiProxyHelper
     {
         public static StatusReport Collect(string host, int port)
         {
+            string h = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
+            SystemProxyInfo sysProxy = ProxyCore.ReadSystemProxy();
+            bool listening = ProxyCore.IsListening(h, port);
+            string tunState = ProxyCore.ReadTunState();
+            ArgoState argo = ConfigOps.ReadArgoState();
+            string httpEnv = ConfigOps.GetUserEnv("HTTP_PROXY");
+            string httpsEnv = ConfigOps.GetUserEnv("HTTPS_PROXY");
+            string noProxyEnv = ConfigOps.GetUserEnv("NO_PROXY");
+            GeminiProbe gemini = GeminiProbeRunner.Run(h, port);
+            return BuildReport(h, port, sysProxy, listening, tunState, argo, httpEnv, httpsEnv, noProxyEnv, gemini);
+        }
+
+        public static StatusReport BuildReport(
+            string host,
+            int port,
+            SystemProxyInfo sysProxy,
+            bool listening,
+            string tunState,
+            ArgoState argo,
+            string httpEnv,
+            string httpsEnv,
+            string noProxyEnv,
+            GeminiProbe gemini)
+        {
             StatusReport r = new StatusReport();
             string h = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
             r.TargetHost = h;
             r.TargetPort = port;
-            string endpoint = h + ":" + port.ToString(CultureInfo.InvariantCulture);
+            string endpoint = ProxyCore.FormatEndpoint(h, port);
             r.TargetUrl = ProxyCore.ProxyUrl(h, port);
 
-            r.SysProxy = ProxyCore.ReadSystemProxy();
-            r.Listening = ProxyCore.IsListening(h, port);
-            r.TunState = ProxyCore.ReadTunState();
+            r.SysProxy = sysProxy ?? new SystemProxyInfo();
+            r.Listening = listening;
+            r.TunState = string.IsNullOrEmpty(tunState) ? "unknown" : tunState;
             r.TunOn = r.TunState == "on";
-            r.Argo = ConfigOps.ReadArgoState();
-            r.HttpEnv = ConfigOps.GetUserEnv("HTTP_PROXY");
-            r.HttpsEnv = ConfigOps.GetUserEnv("HTTPS_PROXY");
-            r.NoProxyEnv = ConfigOps.GetUserEnv("NO_PROXY");
-            r.EnvOk = ConfigOps.EnvMatches(h, port);
-            r.Gemini = GeminiProbeRunner.Run(port);
+            r.Argo = argo ?? new ArgoState();
+            r.HttpEnv = httpEnv ?? "";
+            r.HttpsEnv = httpsEnv ?? "";
+            r.NoProxyEnv = noProxyEnv ?? "";
+            r.EnvOk = ConfigOps.EnvMatchesValues(h, port, r.HttpEnv, r.HttpsEnv, r.NoProxyEnv);
+            r.Gemini = gemini ?? new GeminiProbe();
 
             int attention = 0;
 
@@ -35,6 +57,10 @@ namespace GeminiProxyHelper
             r.Items.Add(portItem);
             if (!r.Listening) attention++;
 
+            bool sysMatch = r.SysProxy.Enabled
+                         && r.SysProxy.HasEndpoint
+                         && r.SysProxy.Port == port
+                         && ProxyCore.HostsEquivalent(r.SysProxy.Host, h);
             CheckItem sysItem = new CheckItem();
             sysItem.Name = L.T("CheckSysProxy");
             if (!r.SysProxy.Enabled)
@@ -45,6 +71,11 @@ namespace GeminiProxyHelper
             else if (!r.SysProxy.HasEndpoint)
             {
                 sysItem.Detail = L.F("DetailSysBad", r.SysProxy.Raw);
+                sysItem.Level = CheckLevel.Fail;
+            }
+            else if (!sysMatch)
+            {
+                sysItem.Detail = L.F("DetailSysMismatch", ProxyCore.FormatEndpoint(r.SysProxy.Host, r.SysProxy.Port), endpoint);
                 sysItem.Level = CheckLevel.Fail;
             }
             else
@@ -102,21 +133,32 @@ namespace GeminiProxyHelper
             CheckItem envItem = new CheckItem();
             envItem.Name = L.T("CheckEnv");
             string expected = r.TargetUrl;
-            bool proxyMatch = string.Equals(r.HttpEnv, expected, StringComparison.OrdinalIgnoreCase)
-                           && string.Equals(r.HttpsEnv, expected, StringComparison.OrdinalIgnoreCase);
-            string no = r.NoProxyEnv ?? "";
-            bool noMatch = no.IndexOf("localhost", StringComparison.OrdinalIgnoreCase) >= 0
-                        && no.IndexOf("127.0.0.1", StringComparison.Ordinal) >= 0;
+            bool httpMatch = string.Equals(r.HttpEnv, expected, StringComparison.OrdinalIgnoreCase);
+            bool httpsMatch = string.Equals(r.HttpsEnv, expected, StringComparison.OrdinalIgnoreCase);
             if (r.EnvOk)
             {
                 envItem.Level = CheckLevel.Ok;
                 envItem.Detail = L.F("DetailEnvOk", expected);
             }
-            else if (!proxyMatch)
+            else if (!httpMatch || !httpsMatch)
             {
                 envItem.Level = CheckLevel.Fail;
-                string cur = string.IsNullOrEmpty(r.HttpEnv) ? "(unset)" : r.HttpEnv;
-                envItem.Detail = L.F("DetailEnvBad", cur, expected);
+                string unset = L.T("Unset");
+                if (!httpMatch && !httpsMatch)
+                {
+                    string cur = string.IsNullOrEmpty(r.HttpEnv) ? unset : r.HttpEnv;
+                    envItem.Detail = L.F("DetailEnvBadVar", "HTTP_PROXY / HTTPS_PROXY", cur, expected);
+                }
+                else if (!httpMatch)
+                {
+                    string cur = string.IsNullOrEmpty(r.HttpEnv) ? unset : r.HttpEnv;
+                    envItem.Detail = L.F("DetailEnvBadVar", "HTTP_PROXY", cur, expected);
+                }
+                else
+                {
+                    string cur = string.IsNullOrEmpty(r.HttpsEnv) ? unset : r.HttpsEnv;
+                    envItem.Detail = L.F("DetailEnvBadVar", "HTTPS_PROXY", cur, expected);
+                }
             }
             else
             {
@@ -144,6 +186,7 @@ namespace GeminiProxyHelper
             {
                 connItem.Level = CheckLevel.Warn;
                 connItem.Detail = L.T("DetailConnUnknown");
+                attention++;
             }
             else if (r.Gemini.PublicEstablished == 0)
             {
@@ -160,10 +203,9 @@ namespace GeminiProxyHelper
             r.Items.Add(connItem);
             if (connItem.Level == CheckLevel.Fail) attention++;
 
-
             r.NotReadyCount = attention;
             bool gemOk = !r.Gemini.Running || (r.Gemini.NetstatOk && r.Gemini.PublicEstablished == 0);
-            r.Ready = r.SysProxy.Enabled && r.SysProxy.HasEndpoint && r.Listening && !r.TunOn
+            r.Ready = sysMatch && r.Listening && !r.TunOn
                       && r.Argo.Valid && r.Argo.Enabled && r.EnvOk && gemOk;
             return r;
         }

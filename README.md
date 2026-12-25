@@ -55,7 +55,7 @@ Gemini 桌面端并不是一个单一进程，它至少有三类会联网的组�
 - **一眼看清现状**：一次性检查端口监听、系统代理、TUN 状态（识别 Clash Verge）、原生 Argo 开关、用户环境变量、Gemini 进程与 Connector 出站情况；全部正常时顶部横幅显示绿色结论。
 - **一键应用 / 修复**：写入用户级 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`，并把 `EnableProxyResolver` 合并进 `sys_preferences.json`（保留其它键，写前自动备份）。
 - **端口自动跟进**：Clash 换端口后，打开工具即可看到“用户环境变量未同步”，点「自动识别」或手动填端口后再应用即可。
-- **一键回滚**：删除本工具写入的全部内容，恢复到动手之前的状态。
+- **一键回滚**：删除本工具写入的三个用户级环境变量与 `EnableProxyResolver` 键（保留其它键，写前自动备份）。
 - **协助重启 Gemini**：如果 Gemini 正在运行，可直接由工具结束旧进程并通过资源管理器重新启动，让新环境变量生效。
 - **中英双语界面**：默认跟随系统语言，可随时切换并记住。
 - **CLI 模式**：`--status`、`--apply`、`--sync-port`、`--rollback`，便于脚本或以后接入计划任务。
@@ -253,6 +253,12 @@ TUN 能接管全部流量，但会影响整机网络、可能与其它 VPN / 虚
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build\build.ps1
+```
+
+运行零依赖单元测试套件：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build\test.ps1
 ```
 
 脚本会调用系统自带的 C# 编译器编译 `src\*.cs`，输出 `dist\GeminiProxyHelper.exe` 并打印文件大小与 SHA-256。当前 v1.0.0 的构建产物约 48 KB。

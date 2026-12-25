@@ -1,18 +1,302 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
 
 namespace GeminiProxyHelper
 {
+    public struct TcpConnectionInfo
+    {
+        public int Pid;
+        public IPAddress RemoteAddress;
+        public int RemotePort;
+        public uint State;
+
+        public TcpConnectionInfo(int pid, IPAddress remoteAddress, int remotePort, uint state)
+        {
+            Pid = pid;
+            RemoteAddress = remoteAddress;
+            RemotePort = remotePort;
+            State = state;
+        }
+    }
+
     public static class GeminiProbeRunner
     {
-        private static readonly HashSet<string> GeminiNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        public const uint TcpStateSynSent = 3;
+        public const uint TcpStateEstablished = 5;
+
+        public static readonly string[] ProcessNames = new string[]
         {
             "Gemini", "GeminiConnector", "GeminiAppLauncher", "GeminiCrashpadHandler"
         };
 
-        public static GeminiProbe Run(int targetPort)
+        private static readonly HashSet<string> GeminiNames = new HashSet<string>(ProcessNames, StringComparer.OrdinalIgnoreCase);
+
+        private const int AF_INET = 2;
+        private const int AF_INET6 = 23;
+        private const int TCP_TABLE_OWNER_PID_ALL = 5;
+        private const uint ERROR_INSUFFICIENT_BUFFER = 122;
+        private const uint ERROR_NOT_SUPPORTED = 50;
+
+        [DllImport("iphlpapi.dll", SetLastError = true)]
+        private static extern uint GetExtendedTcpTable(
+            IntPtr pTcpTable,
+            ref int pdwSize,
+            bool bOrder,
+            int ulAf,
+            int tableClass,
+            uint reserved);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MIB_TCPROW_OWNER_PID
+        {
+            public uint state;
+            public uint localAddr;
+            public uint localPort;
+            public uint remoteAddr;
+            public uint remotePort;
+            public uint owningPid;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MIB_TCP6ROW_OWNER_PID
+        {
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
+            public byte[] localAddr;
+            public uint localScopeId;
+            public uint localPort;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
+            public byte[] remoteAddr;
+            public uint remoteScopeId;
+            public uint remotePort;
+            public uint state;
+            public uint owningPid;
+        }
+
+        private static int NetworkToHostPort(uint rawPort)
+        {
+            return ((int)(rawPort & 0xFF) << 8) | (int)((rawPort >> 8) & 0xFF);
+        }
+
+        private static IPAddress NormalizeAddress(IPAddress addr)
+        {
+            if (addr == null) return null;
+            if (addr.IsIPv4MappedToIPv6) return addr.MapToIPv4();
+            return addr;
+        }
+
+        private static bool TryQueryTable(int af, List<TcpConnectionInfo> results, out uint errorCode)
+        {
+            errorCode = 0;
+            int buffSize = 0;
+            uint ret = GetExtendedTcpTable(IntPtr.Zero, ref buffSize, false, af, TCP_TABLE_OWNER_PID_ALL, 0);
+            if (ret != 0 && ret != ERROR_INSUFFICIENT_BUFFER)
+            {
+                errorCode = ret;
+                return false;
+            }
+            if (buffSize <= 0)
+            {
+                return true;
+            }
+
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                int allocSize = buffSize + 1024;
+                IntPtr buffer = Marshal.AllocHGlobal(allocSize);
+                try
+                {
+                    buffSize = allocSize;
+                    ret = GetExtendedTcpTable(buffer, ref buffSize, false, af, TCP_TABLE_OWNER_PID_ALL, 0);
+                    if (ret == ERROR_INSUFFICIENT_BUFFER)
+                    {
+                        continue;
+                    }
+                    if (ret != 0)
+                    {
+                        errorCode = ret;
+                        return false;
+                    }
+
+                    int numEntries = Marshal.ReadInt32(buffer);
+                    IntPtr rowPtr = IntPtr.Add(buffer, sizeof(int));
+                    if (af == AF_INET)
+                    {
+                        int rowSize = Marshal.SizeOf(typeof(MIB_TCPROW_OWNER_PID));
+                        for (int i = 0; i < numEntries; i++)
+                        {
+                            MIB_TCPROW_OWNER_PID row = (MIB_TCPROW_OWNER_PID)Marshal.PtrToStructure(rowPtr, typeof(MIB_TCPROW_OWNER_PID));
+                            IPAddress addr = new IPAddress(BitConverter.GetBytes(row.remoteAddr));
+                            results.Add(new TcpConnectionInfo(
+                                unchecked((int)row.owningPid),
+                                addr,
+                                NetworkToHostPort(row.remotePort),
+                                row.state));
+                            rowPtr = IntPtr.Add(rowPtr, rowSize);
+                        }
+                    }
+                    else
+                    {
+                        int rowSize = Marshal.SizeOf(typeof(MIB_TCP6ROW_OWNER_PID));
+                        for (int i = 0; i < numEntries; i++)
+                        {
+                            MIB_TCP6ROW_OWNER_PID row = (MIB_TCP6ROW_OWNER_PID)Marshal.PtrToStructure(rowPtr, typeof(MIB_TCP6ROW_OWNER_PID));
+                            IPAddress addr = NormalizeAddress(new IPAddress(row.remoteAddr));
+                            results.Add(new TcpConnectionInfo(
+                                unchecked((int)row.owningPid),
+                                addr,
+                                NetworkToHostPort(row.remotePort),
+                                row.state));
+                            rowPtr = IntPtr.Add(rowPtr, rowSize);
+                        }
+                    }
+                    return true;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+
+            errorCode = ERROR_INSUFFICIENT_BUFFER;
+            return false;
+        }
+
+        public static bool TryQueryTcpConnections(out List<TcpConnectionInfo> connections)
+        {
+            connections = new List<TcpConnectionInfo>();
+            try
+            {
+                uint err4;
+                if (!TryQueryTable(AF_INET, connections, out err4))
+                {
+                    Log.Write("GetExtendedTcpTable(AF_INET) failed: " + err4);
+                    return false;
+                }
+
+                uint err6;
+                if (!TryQueryTable(AF_INET6, connections, out err6))
+                {
+                    if (err6 != ERROR_NOT_SUPPORTED)
+                    {
+                        Log.Write("GetExtendedTcpTable(AF_INET6) failed: " + err6);
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("TryQueryTcpConnections failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        public static HashSet<IPAddress> ResolveTargetAddresses(string targetHost, out bool targetIsLoopback)
+        {
+            HashSet<IPAddress> result = new HashSet<IPAddress>();
+            targetIsLoopback = false;
+            string h = string.IsNullOrWhiteSpace(targetHost) ? "" : targetHost.Trim();
+            if (h.StartsWith("[") && h.EndsWith("]") && h.Length >= 2)
+                h = h.Substring(1, h.Length - 2);
+            h = h.Trim();
+
+            if (h.Length == 0 ||
+                string.Equals(h, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                h == "0.0.0.0" ||
+                h == "::" ||
+                h == "127.0.0.1" ||
+                h == "::1")
+            {
+                targetIsLoopback = true;
+                result.Add(IPAddress.Loopback);
+                result.Add(IPAddress.IPv6Loopback);
+                return result;
+            }
+
+            IPAddress ip;
+            if (IPAddress.TryParse(h, out ip))
+            {
+                ip = NormalizeAddress(ip);
+                if (IPAddress.IsLoopback(ip))
+                {
+                    targetIsLoopback = true;
+                    result.Add(IPAddress.Loopback);
+                    result.Add(IPAddress.IPv6Loopback);
+                }
+                result.Add(ip);
+            }
+            return result;
+        }
+
+        public static bool IsNonPublicAddress(IPAddress addr)
+        {
+            if (addr == null) return true;
+            addr = NormalizeAddress(addr);
+            if (IPAddress.IsLoopback(addr)) return true;
+
+            if (addr.AddressFamily == AddressFamily.InterNetwork)
+            {
+                byte[] b = addr.GetAddressBytes();
+                if (b[0] == 0) return true;                                  // 0.0.0.0/8
+                if (b[0] == 10) return true;                                 // 10.0.0.0/8
+                if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;    // 172.16.0.0/12
+                if (b[0] == 192 && b[1] == 168) return true;                 // 192.168.0.0/16
+                if (b[0] == 169 && b[1] == 254) return true;                 // 169.254.0.0/16
+                return false;
+            }
+
+            if (addr.AddressFamily == AddressFamily.InterNetworkV6)
+            {
+                if (IPAddress.IPv6Any.Equals(addr)) return true;
+                if (addr.IsIPv6LinkLocal || addr.IsIPv6SiteLocal) return true;
+                byte[] b = addr.GetAddressBytes();
+                if ((b[0] & 0xFE) == 0xFC) return true;                      // fc00::/7 (ULA)
+                return false;
+            }
+
+            return false;
+        }
+
+        public static void AnalyzeConnections(
+            IEnumerable<TcpConnectionInfo> connections,
+            HashSet<int> geminiPids,
+            HashSet<int> connectorPids,
+            string targetHost,
+            int targetPort,
+            GeminiProbe probe)
+        {
+            if (connections == null || geminiPids == null || probe == null) return;
+            bool targetIsLoopback;
+            HashSet<IPAddress> targetAddresses = ResolveTargetAddresses(targetHost, out targetIsLoopback);
+
+            foreach (TcpConnectionInfo c in connections)
+            {
+                if (!geminiPids.Contains(c.Pid)) continue;
+                if (c.State != TcpStateEstablished && c.State != TcpStateSynSent) continue;
+                IPAddress addr = NormalizeAddress(c.RemoteAddress);
+                if (addr == null) continue;
+                if (IPAddress.Any.Equals(addr) || IPAddress.IPv6Any.Equals(addr)) continue;
+
+                bool isTargetProxy = (c.RemotePort == targetPort) &&
+                    (targetAddresses.Contains(addr) || (targetIsLoopback && IPAddress.IsLoopback(addr)));
+
+                if (connectorPids != null && connectorPids.Contains(c.Pid) && c.State == TcpStateEstablished && isTargetProxy)
+                {
+                    probe.ConnectorEstablished++;
+                }
+                else if (!isTargetProxy && !IsNonPublicAddress(addr))
+                {
+                    probe.PublicEstablished++;
+                }
+            }
+        }
+
+        public static GeminiProbe Run(string targetHost, int targetPort)
         {
             GeminiProbe probe = new GeminiProbe();
             HashSet<int> geminiPids = new HashSet<int>();
@@ -40,78 +324,17 @@ namespace GeminiProxyHelper
             probe.ConnectorCount = connectorPids.Count;
             if (!probe.Running) return probe;
 
-            try
+            List<TcpConnectionInfo> connections;
+            if (TryQueryTcpConnections(out connections))
             {
-                ProcessStartInfo psi = new ProcessStartInfo("netstat.exe", "-ano -p tcp");
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                psi.RedirectStandardOutput = true;
-                psi.RedirectStandardError = true;
-
-                string output;
-                using (Process np = Process.Start(psi))
-                {
-                    output = np.StandardOutput.ReadToEnd();
-                    np.WaitForExit(5000);
-                }
-
-                string[] separators = new string[] { "\r\n", "\n", "\r" };
-                foreach (string line in output.Split(separators, StringSplitOptions.RemoveEmptyEntries))
-                {
-                    string[] parts = line.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length < 5) continue;
-                    if (!string.Equals(parts[0], "TCP", StringComparison.OrdinalIgnoreCase)) continue;
-
-                    int pid;
-                    if (!int.TryParse(parts[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out pid)) continue;
-                    if (!geminiPids.Contains(pid)) continue;
-
-                    string remoteHost;
-                    int remotePort;
-                    if (!TryParseEndpoint(parts[2], out remoteHost, out remotePort)) continue;
-                    string state = parts[3].ToUpperInvariant();
-
-                    if (connectorPids.Contains(pid) && state == "ESTABLISHED" && remotePort == targetPort && IsLoopback(remoteHost))
-                        probe.ConnectorEstablished++;
-
-                    bool wildcard = remoteHost == "0.0.0.0" || remoteHost == "::" || remoteHost == "*";
-                    if (!IsLoopback(remoteHost) && !wildcard)
-                        probe.PublicEstablished++;
-                }
+                AnalyzeConnections(connections, geminiPids, connectorPids, targetHost, targetPort, probe);
                 probe.NetstatOk = true;
             }
-            catch (Exception ex)
+            else
             {
-                Log.Write("GeminiProbe netstat failed: " + ex.Message);
                 probe.NetstatOk = false;
             }
             return probe;
-        }
-
-        private static bool TryParseEndpoint(string endpoint, out string host, out int port)
-        {
-            host = "";
-            port = 0;
-            if (string.IsNullOrEmpty(endpoint)) return false;
-            string s = endpoint.Trim();
-            int colon = s.LastIndexOf(':');
-            if (colon <= 0) return false;
-            string h = s.Substring(0, colon);
-            if (h.StartsWith("[") && h.EndsWith("]")) h = h.Substring(1, h.Length - 2);
-            int p;
-            if (!int.TryParse(s.Substring(colon + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out p)) return false;
-            host = h;
-            port = p;
-            return true;
-        }
-
-        private static bool IsLoopback(string host)
-        {
-            if (string.IsNullOrEmpty(host)) return false;
-            if (host == "localhost") return true;
-            if (host == "::1") return true;
-            if (host.StartsWith("127.")) return true;
-            return false;
         }
     }
 }
