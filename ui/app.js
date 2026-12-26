@@ -1117,9 +1117,10 @@ async function handleApplyClick() {
 
     const post = await invokeCmd("collect_status", { target, host, port });
     const running = Boolean(post?.target_running ?? post?.report?.probe?.running);
-    applyStatusBundle(post, { logResult: !running, updateTimestamp: true });
+    const canInject = Boolean(post?.report?.listening && !post?.report?.tun_on);
+    applyStatusBundle(post, { logResult: !(running && canInject), updateTimestamp: true });
 
-    if (running) {
+    if (running && canInject) {
       const restartConfirmed = await confirmRestartDialog(
         target,
         t("modalAskRestartApplyMsg", { target: targetDisplayName(target) })
@@ -1192,13 +1193,20 @@ async function handleLaunchClick() {
     return;
   }
 
-  if (state.targetRunning) {
-    const confirmed = await confirmRestartDialog(state.target);
-    if (!confirmed) return;
-  }
-
   await runExclusive(async () => {
-    await performLaunch(null);
+    const target = state.target;
+    const host = state.host;
+    const latest = await invokeCmd("collect_status", { target, host, port });
+    applyStatusBundle(latest, { logResult: false, updateTimestamp: true });
+
+    const running = Boolean(latest?.target_running ?? latest?.report?.probe?.running);
+    if (running) {
+      const confirmed = await confirmRestartDialog(target);
+      if (!confirmed) return;
+    }
+
+    const injectProxy = Boolean(latest?.report?.listening && !latest?.report?.tun_on);
+    await performLaunch(injectProxy);
   });
 }
 
