@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Windows.Forms;
 
 namespace GeminiProxyHelper.Tests
 {
@@ -34,6 +36,7 @@ namespace GeminiProxyHelper.Tests
             Run("GeminiProbeRunner.TryQueryUdpEndpoints smoke", TestQueryUdpSmoke);
             Run("StatusCollector.BuildReport matrix", TestStatusCollectorMatrix);
             Run("Cli.ParseArgs validation", TestCliParseArgs);
+            Run("MainForm language switch layout stability", TestMainFormLanguageLayoutStability);
 
             Console.WriteLine("Summary: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 ? 0 : 1;
@@ -701,6 +704,182 @@ namespace GeminiProxyHelper.Tests
             AssertFalse(launchOk.BadArg, "valid launch args");
             AssertEqual("launch", launchOk.Command, "launch cmd");
             AssertEqual((int?)7897, launchOk.Port, "launch port 7897");
+        }
+
+        private static Rectangle ClientRectOf(Form form, Control ctrl)
+        {
+            AssertTrue(ctrl != null && ctrl.Parent != null, "control and parent must exist");
+            Point pt = form.PointToClient(ctrl.Parent.PointToScreen(ctrl.Location));
+            return new Rectangle(pt.X, pt.Y, ctrl.Width, ctrl.Height);
+        }
+
+        private static void ForceFormLayout(Form form)
+        {
+            form.PerformLayout();
+            foreach (Control c in form.Controls)
+            {
+                c.PerformLayout();
+            }
+            Application.DoEvents();
+        }
+
+        private static void AssertFitsWidth(Control ctrl, string label)
+        {
+            TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+            int textW = TextRenderer.MeasureText(ctrl.Text, ctrl.Font, Size.Empty, flags).Width;
+            int availW = ctrl.ClientSize.Width - ctrl.Padding.Horizontal;
+            AssertTrue(textW <= availW, label + " text truncated (textW=" + textW + ", availW=" + availW + ", text=" + ctrl.Text + ")");
+        }
+
+        private static void AssertScenarioLayoutStable(MainForm form, string scenarioName, Func<StatusReport> buildReport)
+        {
+            string[] exactControls = new string[]
+            {
+                "_lblTitle", "_lblSubtitle", "_banner", "_secStatus",
+                "_lblAutoRefresh", "_cboAutoRefresh", "_grid", "row0.Name",
+                "_lblPort", "_txtPort", "_btnDetect", "_lblSource",
+                "_btnApply", "_btnRollback", "_btnRefresh", "_btnRestart",
+                "_lblLog", "_txtLog", "_lblFooter", "_lblLang", "_cboLang"
+            };
+            string[] fitControls = new string[]
+            {
+                "_lblPort", "_btnDetect", "_btnApply", "_btnRollback",
+                "_btnRefresh", "_btnRestart", "_lblAutoRefresh", "_lblLang", "row7.Name"
+            };
+
+            form.SwitchLanguage(true, false);
+            form.RenderReport(buildReport(), false, true);
+            ForceFormLayout(form);
+
+            AssertEqual("端口监听", form.GetControlForTest("row0.Name").Text, scenarioName + " zh row0 name");
+
+            Dictionary<string, Rectangle> zhRects = new Dictionary<string, Rectangle>();
+            for (int i = 0; i < exactControls.Length; i++)
+            {
+                string key = exactControls[i];
+                zhRects[key] = ClientRectOf(form, form.GetControlForTest(key));
+            }
+            Rectangle zhDetail = ClientRectOf(form, form.GetControlForTest("row0.Detail"));
+            for (int i = 0; i < fitControls.Length; i++)
+            {
+                string key = fitControls[i];
+                AssertFitsWidth(form.GetControlForTest(key), scenarioName + " zh " + key);
+            }
+
+            form.SwitchLanguage(false, false);
+            ForceFormLayout(form);
+
+            AssertEqual("Port listening", form.GetControlForTest("row0.Name").Text, scenarioName + " en row0 name");
+
+            for (int i = 0; i < exactControls.Length; i++)
+            {
+                string key = exactControls[i];
+                Rectangle enRect = ClientRectOf(form, form.GetControlForTest(key));
+                AssertEqual(zhRects[key], enRect, scenarioName + " rect unchanged for " + key);
+            }
+            Rectangle enDetail = ClientRectOf(form, form.GetControlForTest("row0.Detail"));
+            AssertEqual(zhDetail.X, enDetail.X, scenarioName + " row0.Detail X unchanged");
+            AssertEqual(zhDetail.Y, enDetail.Y, scenarioName + " row0.Detail Y unchanged");
+
+            for (int i = 0; i < fitControls.Length; i++)
+            {
+                string key = fitControls[i];
+                AssertFitsWidth(form.GetControlForTest(key), scenarioName + " en " + key);
+            }
+        }
+
+        private static void TestMainFormLanguageLayoutStability()
+        {
+            bool savedZh = L.Zh;
+            Settings s = new Settings();
+            s.Language = "zh";
+            s.Port = 7897;
+            MainForm form = null;
+            try
+            {
+                form = new MainForm(s, false);
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(-32000, -32000);
+                form.ShowInTaskbar = false;
+                form.CreateControl();
+                form.Visible = true;
+                form.SetPortStateForTest("127.0.0.1", "7897", "system");
+
+                SystemProxyInfo sysOk = new SystemProxyInfo();
+                sysOk.Enabled = true;
+                sysOk.HasEndpoint = true;
+                sysOk.Host = "127.0.0.1";
+                sysOk.Port = 7897;
+                sysOk.Raw = "127.0.0.1:7897";
+
+                ArgoState argoOk = new ArgoState();
+                argoOk.Exists = true;
+                argoOk.Valid = true;
+                argoOk.Enabled = true;
+
+                GeminiProbe gemOk = new GeminiProbe();
+                gemOk.Running = true;
+                gemOk.ProcessCount = 4;
+                gemOk.NetstatOk = true;
+                gemOk.ConnectorEstablished = 1;
+                gemOk.PublicEstablished = 0;
+                gemOk.UdpTableOk = true;
+                gemOk.NonLoopbackUdpCount = 0;
+                gemOk.LaunchedWithProxy = true;
+                gemOk.LaunchedProxyUrl = "http://127.0.0.1:7897";
+
+                AssertScenarioLayoutStable(form, "ready", delegate
+                {
+                    return StatusCollector.BuildReport(
+                        "127.0.0.1", 7897, sysOk, true, "off", argoOk, "", "", "", gemOk);
+                });
+
+                GeminiProbe gemUdp = new GeminiProbe();
+                gemUdp.Running = true;
+                gemUdp.ProcessCount = 4;
+                gemUdp.NetstatOk = true;
+                gemUdp.ConnectorEstablished = 1;
+                gemUdp.PublicEstablished = 0;
+                gemUdp.UdpTableOk = true;
+                gemUdp.NonLoopbackUdpCount = 2;
+                gemUdp.LaunchedWithProxy = true;
+                gemUdp.LaunchedProxyUrl = "http://127.0.0.1:7897";
+
+                AssertScenarioLayoutStable(form, "udpwarn", delegate
+                {
+                    return StatusCollector.BuildReport(
+                        "127.0.0.1", 7897, sysOk, true, "off", argoOk, "", "", "", gemUdp);
+                });
+
+                // Verify MinimumSize has no overlap between log box and footer and buttons stay inside client area
+                form.Size = form.MinimumSize;
+                string[] boundButtons = new string[] { "_btnDetect", "_btnApply", "_btnRollback", "_btnRefresh", "_btnRestart" };
+                for (int lang = 0; lang < 2; lang++)
+                {
+                    bool zh = lang == 0;
+                    form.SwitchLanguage(zh, false);
+                    ForceFormLayout(form);
+                    Rectangle logRect = ClientRectOf(form, form.GetControlForTest("_txtLog"));
+                    Rectangle footerRect = ClientRectOf(form, form.GetControlForTest("footer"));
+                    AssertTrue(logRect.Bottom <= footerRect.Top,
+                        "min size log bottom must not overlap footer (zh=" + zh + ", logBottom=" + logRect.Bottom + ", footerTop=" + footerRect.Top + ")");
+                    for (int i = 0; i < boundButtons.Length; i++)
+                    {
+                        Rectangle br = ClientRectOf(form, form.GetControlForTest(boundButtons[i]));
+                        AssertTrue(form.ClientRectangle.Contains(br),
+                            "min size button inside client rect (zh=" + zh + ", btn=" + boundButtons[i] + ", rect=" + br + ", client=" + form.ClientRectangle + ")");
+                    }
+                }
+            }
+            finally
+            {
+                if (form != null)
+                {
+                    form.Close();
+                    form.Dispose();
+                }
+                L.Zh = savedZh;
+            }
         }
     }
 }

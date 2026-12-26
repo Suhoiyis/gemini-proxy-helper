@@ -16,6 +16,8 @@ namespace GeminiProxyHelper
         }
 
         private readonly Settings _settings;
+        private readonly bool _autoProbeOnShown;
+        private StatusReport _lastReport;
         private string _host = "127.0.0.1";
         private string _source = "default";
         private bool _suppressPortChange;
@@ -58,8 +60,14 @@ namespace GeminiProxyHelper
         private ComboBox _cboLang;
 
         public MainForm()
+            : this(Settings.Load(), true)
         {
-            _settings = Settings.Load();
+        }
+
+        internal MainForm(Settings settings, bool autoProbeOnShown)
+        {
+            _settings = settings ?? new Settings();
+            _autoProbeOnShown = autoProbeOnShown;
             L.Zh = Cli.ResolveZh(_settings.Language);
             InitializeUi();
             ApplyLanguage();
@@ -113,9 +121,9 @@ namespace GeminiProxyHelper
 
             Rectangle work = Screen.FromControl(this).WorkingArea;
             int minW = Math.Min(S(700), work.Width - S(40));
-            int minH = Math.Min(S(580), work.Height - S(40));
-            int initW = Math.Min(S(800), work.Width - S(40));
-            int initH = Math.Min(S(680), work.Height - S(40));
+            int minH = Math.Min(S(680), work.Height - S(40));
+            int initW = Math.Min(S(876), work.Width - S(40));
+            int initH = Math.Min(S(700), work.Height - S(40));
             ClientSize = new Size(Math.Max(minW, initW), Math.Max(minH, initH));
             MinimumSize = new Size(minW, minH);
 
@@ -125,9 +133,15 @@ namespace GeminiProxyHelper
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             root.Padding = new Padding(S(18), S(14), S(18), S(10));
             root.RowCount = 9;
-            for (int i = 0; i < 7; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(56)));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(34)));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(236)));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(42)));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(40)));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(28)));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(42)));
 
             root.Controls.Add(BuildHeader(), 0, 0);
             root.Controls.Add(BuildBanner(), 0, 1);
@@ -150,20 +164,24 @@ namespace GeminiProxyHelper
             p.ColumnCount = 1;
             p.RowCount = 2;
             p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            p.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            p.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            p.RowStyles.Add(new RowStyle(SizeType.Absolute, S(34)));
+            p.RowStyles.Add(new RowStyle(SizeType.Absolute, S(40)));
             p.Margin = new Padding(0, 0, 0, S(2));
 
             _lblTitle = new Label();
-            _lblTitle.AutoSize = true;
+            _lblTitle.AutoSize = false;
+            _lblTitle.Dock = DockStyle.Fill;
+            _lblTitle.TextAlign = ContentAlignment.MiddleLeft;
             _lblTitle.Font = _fontTitle;
-            _lblTitle.Margin = new Padding(0, 0, 0, S(2));
+            _lblTitle.Margin = new Padding(0);
 
             _lblSubtitle = new Label();
-            _lblSubtitle.AutoSize = true;
+            _lblSubtitle.AutoSize = false;
+            _lblSubtitle.Dock = DockStyle.Fill;
+            _lblSubtitle.TextAlign = ContentAlignment.TopLeft;
             _lblSubtitle.Font = _fontRegular;
             _lblSubtitle.ForeColor = Color.DimGray;
-            _lblSubtitle.Margin = new Padding(S(2), 0, 0, S(4));
+            _lblSubtitle.Margin = new Padding(S(2), S(2), 0, S(2));
 
             p.Controls.Add(_lblTitle, 0, 0);
             p.Controls.Add(_lblSubtitle, 0, 1);
@@ -174,11 +192,10 @@ namespace GeminiProxyHelper
         {
             _banner = new Label();
             _banner.Dock = DockStyle.Fill;
-            _banner.AutoSize = true;
-            _banner.MinimumSize = new Size(0, S(42));
+            _banner.AutoSize = false;
             _banner.TextAlign = ContentAlignment.MiddleLeft;
-            _banner.Padding = new Padding(S(10), S(8), S(10), S(8));
-            _banner.Margin = new Padding(0, S(6), 0, S(6));
+            _banner.Padding = new Padding(S(10), S(4), S(10), S(4));
+            _banner.Margin = new Padding(0, S(4), 0, S(4));
             _banner.Font = _fontSection;
             _banner.BackColor = Color.FromArgb(241, 243, 244);
             _banner.ForeColor = Color.FromArgb(60, 64, 67);
@@ -189,32 +206,33 @@ namespace GeminiProxyHelper
         {
             TableLayoutPanel header = new TableLayoutPanel();
             header.Dock = DockStyle.Fill;
-            header.AutoSize = true;
-            header.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             header.ColumnCount = 3;
             header.RowCount = 1;
-            header.Margin = new Padding(0, S(6), 0, S(4));
+            header.Margin = new Padding(0, S(4), 0, S(2));
+            header.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(92)));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(112)));
 
             _secStatus = new Label();
-            _secStatus.AutoSize = true;
+            _secStatus.AutoSize = false;
+            _secStatus.Dock = DockStyle.Fill;
+            _secStatus.TextAlign = ContentAlignment.MiddleLeft;
             _secStatus.Font = _fontSection;
-            _secStatus.Anchor = AnchorStyles.Left;
-            _secStatus.Margin = new Padding(0, S(2), S(8), S(2));
+            _secStatus.Margin = new Padding(0, 0, S(8), 0);
 
             _lblAutoRefresh = new Label();
-            _lblAutoRefresh.AutoSize = true;
+            _lblAutoRefresh.AutoSize = false;
+            _lblAutoRefresh.Dock = DockStyle.Fill;
+            _lblAutoRefresh.TextAlign = ContentAlignment.MiddleRight;
             _lblAutoRefresh.ForeColor = Color.Gray;
-            _lblAutoRefresh.Anchor = AnchorStyles.Right;
-            _lblAutoRefresh.Margin = new Padding(0, S(3), S(6), S(2));
+            _lblAutoRefresh.Margin = new Padding(0, 0, S(6), 0);
 
             _cboAutoRefresh = new ComboBox();
             _cboAutoRefresh.DropDownStyle = ComboBoxStyle.DropDownList;
-            _cboAutoRefresh.Width = S(104);
+            _cboAutoRefresh.Width = S(112);
             _cboAutoRefresh.Anchor = AnchorStyles.Right;
-            _cboAutoRefresh.Margin = new Padding(0, 0, 0, 0);
+            _cboAutoRefresh.Margin = new Padding(0);
             _cboAutoRefresh.SelectedIndexChanged += OnAutoRefreshChanged;
 
             header.Controls.Add(_secStatus, 0, 0);
@@ -227,11 +245,10 @@ namespace GeminiProxyHelper
         {
             _grid = new TableLayoutPanel();
             _grid.Dock = DockStyle.Fill;
-            _grid.AutoSize = true;
-            _grid.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            _grid.AutoSize = false;
             _grid.ColumnCount = 3;
-            _grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            _grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(18)));
+            _grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(168)));
             _grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             _grid.Margin = new Padding(0, 0, 0, S(4));
 
@@ -255,103 +272,133 @@ namespace GeminiProxyHelper
             GridRow row = new GridRow();
             row.Dot = new Label();
             row.Dot.Text = "●";
-            row.Dot.AutoSize = true;
-            row.Dot.Margin = new Padding(0, S(2), S(6), S(2));
+            row.Dot.AutoSize = false;
+            row.Dot.Dock = DockStyle.Fill;
+            row.Dot.TextAlign = ContentAlignment.TopLeft;
+            row.Dot.Margin = new Padding(0, S(2), 0, S(2));
+            row.Dot.MinimumSize = new Size(0, S(20));
             row.Dot.Visible = false;
 
             row.Name = new Label();
-            row.Name.AutoSize = true;
-            row.Name.Margin = new Padding(0, S(2), S(16), S(2));
+            row.Name.AutoSize = false;
+            row.Name.Dock = DockStyle.Fill;
+            row.Name.TextAlign = ContentAlignment.TopLeft;
+            row.Name.Margin = new Padding(0, S(2), S(10), S(2));
+            row.Name.MinimumSize = new Size(0, S(20));
             row.Name.Visible = false;
 
             row.Detail = new Label();
             row.Detail.AutoSize = true;
+            row.Detail.Dock = DockStyle.Fill;
             row.Detail.ForeColor = Color.FromArgb(60, 64, 67);
             row.Detail.Margin = new Padding(0, S(2), 0, S(2));
+            row.Detail.MinimumSize = new Size(0, S(20));
             row.Detail.Visible = false;
             return row;
         }
 
-        private Button MakeButton(string text, int minWidth)
+        private Button MakeFixedButton(string text, int width)
         {
             Button b = new Button();
             b.Text = text;
-            b.AutoSize = true;
-            b.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            b.Padding = new Padding(S(8), S(3), S(8), S(3));
-            b.MinimumSize = new Size(S(minWidth), S(30));
-            b.Margin = new Padding(0, 0, S(8), S(6));
+            b.AutoSize = false;
+            b.Size = new Size(S(width), S(30));
+            b.Padding = new Padding(S(4), S(2), S(4), S(2));
+            b.Margin = new Padding(0);
             b.UseVisualStyleBackColor = true;
             return b;
         }
 
         private Control BuildPortRow()
         {
-            FlowLayoutPanel row = new FlowLayoutPanel();
+            TableLayoutPanel row = new TableLayoutPanel();
             row.Dock = DockStyle.Fill;
-            row.AutoSize = true;
-            row.WrapContents = true;
-            row.Margin = new Padding(0, S(10), 0, S(4));
+            row.ColumnCount = 4;
+            row.RowCount = 1;
+            row.Margin = new Padding(0, S(4), 0, S(2));
+            row.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(78)));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(86)));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(124)));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
 
             _lblPort = new Label();
-            _lblPort.AutoSize = true;
-            _lblPort.Margin = new Padding(0, S(7), S(8), S(4));
+            _lblPort.AutoSize = false;
+            _lblPort.Dock = DockStyle.Fill;
+            _lblPort.TextAlign = ContentAlignment.MiddleLeft;
+            _lblPort.Margin = new Padding(0, 0, S(6), 0);
 
             _txtPort = new TextBox();
             _txtPort.Width = S(76);
-            _txtPort.Margin = new Padding(0, S(4), S(8), S(4));
+            _txtPort.Anchor = AnchorStyles.Left;
+            _txtPort.Margin = new Padding(0, 0, S(8), 0);
             _txtPort.TextChanged += OnPortTextChanged;
 
-            _btnDetect = MakeButton("", 92);
-            _btnDetect.Margin = new Padding(0, S(2), S(8), S(4));
+            _btnDetect = MakeFixedButton("", 114);
+            _btnDetect.Anchor = AnchorStyles.Left;
             _btnDetect.Click += OnDetectClick;
 
             _lblSource = new Label();
-            _lblSource.AutoSize = true;
+            _lblSource.AutoSize = false;
+            _lblSource.Dock = DockStyle.Fill;
+            _lblSource.TextAlign = ContentAlignment.MiddleLeft;
+            _lblSource.AutoEllipsis = true;
             _lblSource.ForeColor = Color.DimGray;
-            _lblSource.Margin = new Padding(S(4), S(7), 0, S(4));
+            _lblSource.Margin = new Padding(S(2), 0, 0, 0);
 
-            row.Controls.Add(_lblPort);
-            row.Controls.Add(_txtPort);
-            row.Controls.Add(_btnDetect);
-            row.Controls.Add(_lblSource);
+            row.Controls.Add(_lblPort, 0, 0);
+            row.Controls.Add(_txtPort, 1, 0);
+            row.Controls.Add(_btnDetect, 2, 0);
+            row.Controls.Add(_lblSource, 3, 0);
             return row;
         }
 
         private Control BuildActionRow()
         {
-            FlowLayoutPanel row = new FlowLayoutPanel();
+            TableLayoutPanel row = new TableLayoutPanel();
             row.Dock = DockStyle.Fill;
-            row.AutoSize = true;
-            row.WrapContents = true;
-            row.Margin = new Padding(0, S(2), 0, S(4));
+            row.ColumnCount = 5;
+            row.RowCount = 1;
+            row.Margin = new Padding(0, S(2), 0, S(2));
+            row.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(144)));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(144)));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(120)));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(136)));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
 
-            _btnApply = MakeButton("", 126);
+            _btnApply = MakeFixedButton("", 136);
             _btnApply.Font = _fontBold;
+            _btnApply.Anchor = AnchorStyles.Left;
             _btnApply.Click += OnApplyClick;
 
-            _btnRollback = MakeButton("", 126);
+            _btnRollback = MakeFixedButton("", 136);
+            _btnRollback.Anchor = AnchorStyles.Left;
             _btnRollback.Click += OnRollbackClick;
 
-            _btnRefresh = MakeButton("", 100);
+            _btnRefresh = MakeFixedButton("", 112);
+            _btnRefresh.Anchor = AnchorStyles.Left;
             _btnRefresh.Click += OnRefreshClick;
 
-            _btnRestart = MakeButton("", 130);
+            _btnRestart = MakeFixedButton("", 136);
+            _btnRestart.Anchor = AnchorStyles.Left;
             _btnRestart.Click += OnRestartClick;
 
-            row.Controls.Add(_btnApply);
-            row.Controls.Add(_btnRollback);
-            row.Controls.Add(_btnRefresh);
-            row.Controls.Add(_btnRestart);
+            row.Controls.Add(_btnApply, 0, 0);
+            row.Controls.Add(_btnRollback, 1, 0);
+            row.Controls.Add(_btnRefresh, 2, 0);
+            row.Controls.Add(_btnRestart, 3, 0);
             return row;
         }
 
         private Control BuildLogLabel()
         {
             _lblLog = new Label();
-            _lblLog.AutoSize = true;
+            _lblLog.AutoSize = false;
+            _lblLog.Dock = DockStyle.Fill;
+            _lblLog.TextAlign = ContentAlignment.BottomLeft;
             _lblLog.Font = _fontSection;
-            _lblLog.Margin = new Padding(0, S(8), 0, S(4));
+            _lblLog.Margin = new Padding(0, S(4), 0, S(2));
             return _lblLog;
         }
 
@@ -365,7 +412,7 @@ namespace GeminiProxyHelper
             _txtLog.BackColor = Color.FromArgb(248, 249, 250);
             _txtLog.BorderStyle = BorderStyle.FixedSingle;
             _txtLog.Font = _fontRegular;
-            _txtLog.MinimumSize = new Size(S(100), S(110));
+            _txtLog.MinimumSize = new Size(S(100), S(48));
             _txtLog.Margin = new Padding(0, 0, 0, S(4));
             return _txtLog;
         }
@@ -374,33 +421,35 @@ namespace GeminiProxyHelper
         {
             TableLayoutPanel f = new TableLayoutPanel();
             f.Dock = DockStyle.Fill;
-            f.AutoSize = true;
             f.ColumnCount = 3;
             f.RowCount = 1;
-            f.Margin = new Padding(0, S(8), 0, 0);
+            f.Margin = new Padding(0, S(4), 0, 0);
+            f.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             f.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            f.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            f.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            f.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(72)));
+            f.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(112)));
 
             _lblFooter = new Label();
-            _lblFooter.AutoSize = true;
+            _lblFooter.AutoSize = false;
             _lblFooter.Dock = DockStyle.Fill;
             _lblFooter.TextAlign = ContentAlignment.MiddleLeft;
             _lblFooter.ForeColor = Color.Gray;
-            _lblFooter.Margin = new Padding(0, S(4), S(8), S(2));
+            _lblFooter.Margin = new Padding(0, 0, S(10), 0);
 
             _lblLang = new Label();
-            _lblLang.AutoSize = true;
-            _lblLang.Anchor = AnchorStyles.Left;
+            _lblLang.AutoSize = false;
+            _lblLang.Dock = DockStyle.Fill;
+            _lblLang.TextAlign = ContentAlignment.MiddleRight;
             _lblLang.ForeColor = Color.Gray;
-            _lblLang.Margin = new Padding(0, S(6), S(6), 0);
+            _lblLang.Margin = new Padding(0, 0, S(6), 0);
 
             _cboLang = new ComboBox();
             _cboLang.DropDownStyle = ComboBoxStyle.DropDownList;
             _cboLang.Width = S(112);
+            _cboLang.Anchor = AnchorStyles.Right;
             _cboLang.Items.Add("中文");
             _cboLang.Items.Add("English");
-            _cboLang.Margin = new Padding(0, S(2), 0, 0);
+            _cboLang.Margin = new Padding(0);
             _cboLang.SelectedIndexChanged += OnLanguageChanged;
 
             f.Controls.Add(_lblFooter, 0, 0);
@@ -411,6 +460,7 @@ namespace GeminiProxyHelper
 
         private void OnFormShown(object sender, EventArgs e)
         {
+            if (!_autoProbeOnShown) return;
             ConfigureAutoRefreshTimer();
             DetectAndRefreshAsync(false);
         }
@@ -563,7 +613,7 @@ namespace GeminiProxyHelper
             });
         }
 
-        private void ApplyLanguage()
+        internal void ApplyLanguage()
         {
             _suppressLangChange = true;
             _suppressAutoRefreshChange = true;
@@ -658,8 +708,14 @@ namespace GeminiProxyHelper
 
         private void RenderReport(StatusReport r, bool log)
         {
+            RenderReport(r, log, true);
+        }
+
+        internal void RenderReport(StatusReport r, bool log, bool updateTimestamp)
+        {
             if (r == null) return;
-            _lastUpdatedAt = DateTime.Now;
+            _lastReport = r;
+            if (updateTimestamp) _lastUpdatedAt = DateTime.Now;
             UpdateStatusHeaderText();
             _geminiRunning = r.Gemini != null && r.Gemini.Running;
 
@@ -794,14 +850,98 @@ namespace GeminiProxyHelper
             RefreshStatusAsync(true);
         }
 
+        internal void SwitchLanguage(bool zh, bool persist)
+        {
+            L.Zh = zh;
+            if (persist)
+            {
+                _settings.Language = L.Zh ? "zh" : "en";
+                _settings.Save();
+            }
+            _refreshGeneration++;
+            SuspendLayout();
+            try
+            {
+                ApplyLanguage();
+                int port;
+                bool validPort = TryParsePort(out port);
+                if (!validPort)
+                {
+                    ShowInvalidPortBanner();
+                }
+                else if (_lastReport != null)
+                {
+                    StatusReport localized = StatusCollector.BuildReport(
+                        _lastReport.TargetHost,
+                        _lastReport.TargetPort,
+                        _lastReport.SysProxy,
+                        _lastReport.Listening,
+                        _lastReport.TunState,
+                        _lastReport.Argo,
+                        _lastReport.HttpEnv,
+                        _lastReport.HttpsEnv,
+                        _lastReport.NoProxyEnv,
+                        _lastReport.Gemini);
+                    RenderReport(localized, false, false);
+                }
+            }
+            finally
+            {
+                ResumeLayout(true);
+            }
+            int checkPort;
+            if (persist && _lastReport == null && TryParsePort(out checkPort))
+            {
+                RefreshStatusAsync(false);
+            }
+        }
+
+        internal void SetPortStateForTest(string host, string portText, string source)
+        {
+            _host = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host;
+            _source = source ?? "default";
+            _suppressPortChange = true;
+            _txtPort.Text = portText ?? "";
+            _suppressPortChange = false;
+            UpdateSourceLabel();
+        }
+
+        internal Control GetControlForTest(string name)
+        {
+            switch (name)
+            {
+                case "_lblTitle": return _lblTitle;
+                case "_lblSubtitle": return _lblSubtitle;
+                case "_banner": return _banner;
+                case "_secStatus": return _secStatus;
+                case "_lblAutoRefresh": return _lblAutoRefresh;
+                case "_cboAutoRefresh": return _cboAutoRefresh;
+                case "_grid": return _grid;
+                case "_lblPort": return _lblPort;
+                case "_txtPort": return _txtPort;
+                case "_btnDetect": return _btnDetect;
+                case "_lblSource": return _lblSource;
+                case "_btnApply": return _btnApply;
+                case "_btnRollback": return _btnRollback;
+                case "_btnRefresh": return _btnRefresh;
+                case "_btnRestart": return _btnRestart;
+                case "_lblLog": return _lblLog;
+                case "_txtLog": return _txtLog;
+                case "_lblFooter": return _lblFooter;
+                case "_lblLang": return _lblLang;
+                case "_cboLang": return _cboLang;
+                case "footer": return _lblFooter.Parent;
+                case "row0.Name": return _gridRows[0].Name;
+                case "row0.Detail": return _gridRows[0].Detail;
+                case "row7.Name": return _gridRows[7].Name;
+                default: return null;
+            }
+        }
+
         private void OnLanguageChanged(object sender, EventArgs e)
         {
             if (_suppressLangChange) return;
-            L.Zh = _cboLang.SelectedIndex == 0;
-            _settings.Language = L.Zh ? "zh" : "en";
-            _settings.Save();
-            ApplyLanguage();
-            RefreshStatusAsync(false);
+            SwitchLanguage(_cboLang.SelectedIndex == 0, true);
         }
 
         private void OnApplyClick(object sender, EventArgs e)
