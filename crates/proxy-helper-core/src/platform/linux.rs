@@ -42,6 +42,13 @@ fn is_gnome_family_desktop() -> bool {
         || desktop.contains("unity")
 }
 
+fn is_kde_family_desktop() -> bool {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    desktop.contains("kde") || desktop.contains("plasma")
+}
+
 fn read_boot_time_secs() -> Option<u64> {
     let stat = fs::read_to_string("/proc/stat").ok()?;
     for line in stat.lines() {
@@ -174,7 +181,10 @@ impl PlatformAdapter for SystemPlatform {
         if let Some(dir) = config_dir {
             let kioslaverc = dir.join("kioslaverc");
             if let Ok(content) = fs::read_to_string(&kioslaverc) {
-                return parse_kioslaverc_proxy(&content);
+                let parsed = parse_kioslaverc_proxy(&content);
+                if parsed.status != SystemProxyStatus::Disabled || is_kde_family_desktop() {
+                    return parsed;
+                }
             }
         }
 
@@ -245,6 +255,11 @@ impl PlatformAdapter for SystemPlatform {
         }
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         while Instant::now() < deadline {
+            // Reap if this process is a direct child (prevents zombie stall while GUI stays open)
+            let reaped = unsafe { libc::waitpid(raw_pid, std::ptr::null_mut(), libc::WNOHANG) };
+            if reaped == raw_pid {
+                return Ok(());
+            }
             let alive = unsafe { libc::kill(raw_pid, 0) } == 0;
             if !alive {
                 return Ok(());
@@ -255,6 +270,9 @@ impl PlatformAdapter for SystemPlatform {
             libc::kill(raw_pid, libc::SIGKILL);
         }
         thread::sleep(Duration::from_millis(100));
+        unsafe {
+            libc::waitpid(raw_pid, std::ptr::null_mut(), libc::WNOHANG);
+        }
         Ok(())
     }
 

@@ -128,6 +128,11 @@ impl PlatformAdapter for SystemPlatform {
         }
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         while Instant::now() < deadline {
+            // Reap if this process is a direct child (prevents zombie stall while GUI stays open)
+            let reaped = unsafe { libc::waitpid(raw_pid, std::ptr::null_mut(), libc::WNOHANG) };
+            if reaped == raw_pid {
+                return Ok(());
+            }
             let alive = unsafe { libc::kill(raw_pid, 0) } == 0;
             if !alive {
                 return Ok(());
@@ -138,6 +143,9 @@ impl PlatformAdapter for SystemPlatform {
             libc::kill(raw_pid, libc::SIGKILL);
         }
         thread::sleep(Duration::from_millis(100));
+        unsafe {
+            libc::waitpid(raw_pid, std::ptr::null_mut(), libc::WNOHANG);
+        }
         Ok(())
     }
 

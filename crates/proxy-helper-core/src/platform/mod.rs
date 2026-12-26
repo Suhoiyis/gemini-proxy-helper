@@ -439,11 +439,17 @@ fn parse_lsof_endpoint(raw: &str) -> Option<(IpAddr, u16)> {
         (&s[..colon], &s[colon + 1..])
     };
 
-    let port: u16 = port_str.trim().parse().ok()?;
+    let port_trimmed = port_str.trim();
+    let port: u16 = if port_trimmed == "*" {
+        0
+    } else {
+        port_trimmed.parse().ok()?
+    };
     let addr = if host_str == "*" {
         IpAddr::V4(Ipv4Addr::UNSPECIFIED)
     } else {
-        normalize_ip(host_str.parse::<IpAddr>().ok()?)
+        let host_no_zone = host_str.split('%').next().unwrap_or(host_str);
+        normalize_ip(host_no_zone.parse::<IpAddr>().ok()?)
     };
     Some((addr, port))
 }
@@ -726,7 +732,13 @@ mod tests {
             "n[::ffff:127.0.0.1]:5353\n",
             "f15\n",
             "PUDP\n",
-            "n*:54000\n"
+            "n*:54000\n",
+            "f16\n",
+            "PUDP\n",
+            "n*:*\n",
+            "f17\n",
+            "PUDP\n",
+            "n[fe80::1%en0]:5353\n"
         );
         let (tcps, udps) = parse_lsof_network_output(output);
         assert_eq!(tcps.len(), 2);
@@ -737,11 +749,15 @@ mod tests {
         assert_eq!(tcps[1].remote_port, 443);
         assert_eq!(tcps[1].state, TCP_STATE_SYN_SENT);
 
-        assert_eq!(udps.len(), 2);
+        assert_eq!(udps.len(), 4);
         assert_eq!(udps[0].local_addr, IpAddr::V4(Ipv4Addr::LOCALHOST));
         assert_eq!(udps[0].local_port, 5353);
         assert_eq!(udps[1].local_addr, IpAddr::V4(Ipv4Addr::UNSPECIFIED));
         assert_eq!(udps[1].local_port, 54000);
+        assert_eq!(udps[2].local_addr, IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        assert_eq!(udps[2].local_port, 0);
+        assert_eq!(udps[3].local_addr, "fe80::1".parse::<IpAddr>().unwrap());
+        assert_eq!(udps[3].local_port, 5353);
     }
 
     #[test]
