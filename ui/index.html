@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Google AI Proxy Helper</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="brand">
+        <img class="brand-logo" src="./logo.png" alt="Google AI Proxy Helper logo" width="38" height="38">
+        <div class="brand-text">
+          <h1 id="app-title" class="brand-title">Google AI 代理助手</h1>
+          <p id="app-subtitle" class="brand-subtitle">免 TUN 代理助手 · 进程级注入、不污染全局环境</p>
+        </div>
+      </div>
+
+      <div id="target-switcher" class="target-switcher" role="tablist" aria-label="Target application">
+        <button
+          id="target-btn-gemini"
+          type="button"
+          class="target-tab"
+          role="tab"
+          data-target="gemini"
+          aria-selected="true"
+        >Gemini</button>
+        <button
+          id="target-btn-antigravity"
+          type="button"
+          class="target-tab"
+          role="tab"
+          data-target="antigravity"
+          aria-selected="false"
+        >Antigravity</button>
+      </div>
+    </header>
+
+    <!-- Status Banner -->
+    <section id="status-banner" class="status-banner status-banner--loading" role="status" aria-live="polite">
+      <span class="status-banner-dot" aria-hidden="true"></span>
+      <span id="status-banner-text" class="status-banner-text">正在检查状态…</span>
+    </section>
+
+    <!-- Status Checklist -->
+    <section class="panel checklist-panel" aria-labelledby="checklist-heading">
+      <div class="panel-header">
+        <div class="panel-title-group">
+          <h2 id="checklist-heading" class="panel-title">状态检查</h2>
+          <span id="updated-at" class="updated-at"></span>
+        </div>
+        <div class="auto-refresh-control">
+          <label id="auto-refresh-label" for="auto-refresh-select" class="control-label">自动刷新</label>
+          <select id="auto-refresh-select" class="select-input">
+            <option value="0">关闭</option>
+            <option value="15">每 15 秒</option>
+            <option value="30" selected>每 30 秒</option>
+            <option value="60">每 1 分钟</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="checklist-body" class="checklist-body" role="list">
+        <div class="checklist-empty" id="checklist-empty">正在读取状态…</div>
+      </div>
+    </section>
+
+    <!-- Proxy Configuration & Target Options -->
+    <section class="panel config-panel" aria-label="Proxy configuration">
+      <div class="config-row port-row">
+        <label id="port-label" for="port-input" class="field-label">代理端口</label>
+        <input
+          id="port-input"
+          class="port-input"
+          type="text"
+          inputmode="numeric"
+          autocomplete="off"
+          spellcheck="false"
+          maxlength="5"
+          value="7897"
+          aria-describedby="port-source"
+        >
+        <span id="port-source" class="port-source">来源：默认值（127.0.0.1:7897）</span>
+        <button id="btn-detect" type="button" class="btn btn-secondary btn-compact">自动识别</button>
+      </div>
+
+      <div id="antigravity-options-row" class="config-row options-row" hidden>
+        <span id="agy-options-label" class="field-label field-label--muted">Antigravity 选项</span>
+        <div class="checkbox-group">
+          <label class="checkbox-item" for="opt-force-http1">
+            <input id="opt-force-http1" type="checkbox" checked>
+            <span id="opt-force-http1-label">强制 HTTP/1.1</span>
+            <code class="hint-code">GODEBUG=http2client=0</code>
+          </label>
+          <label class="checkbox-item" for="opt-disable-quic">
+            <input id="opt-disable-quic" type="checkbox">
+            <span id="opt-disable-quic-label">禁用 QUIC</span>
+            <code class="hint-code">--disable-quic</code>
+          </label>
+        </div>
+      </div>
+
+      <div id="exe-path-row" class="config-row exe-path-row" hidden>
+        <span id="exe-path-label" class="field-label field-label--warn">程序路径</span>
+        <span id="exe-path-value" class="exe-path-value" title="">未自动探测到目标可执行文件</span>
+        <button id="btn-browse-exe" type="button" class="btn btn-secondary btn-compact">浏览…</button>
+      </div>
+    </section>
+
+    <!-- Action Bar -->
+    <section class="action-bar" aria-label="Actions">
+      <div class="action-group-left">
+        <button id="btn-apply" type="button" class="btn btn-primary">应用 / 修复</button>
+        <button id="btn-rollback" type="button" class="btn btn-secondary">回滚 / 关闭</button>
+        <button id="btn-refresh" type="button" class="btn btn-secondary">刷新状态</button>
+      </div>
+      <div class="action-group-right">
+        <button id="btn-launch" type="button" class="btn btn-launch">启动 Gemini</button>
+      </div>
+    </section>
+
+    <!-- Activity Log -->
+    <section class="panel log-panel" aria-labelledby="log-heading">
+      <div class="panel-header panel-header--compact">
+        <h2 id="log-heading" class="panel-title">操作记录</h2>
+      </div>
+      <div id="activity-log" class="activity-log" role="log" aria-live="polite" tabindex="0"></div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="app-footer">
+      <div class="footer-meta">
+        <span id="footer-version" class="footer-chip">v2.0.0</span>
+        <span class="footer-sep" aria-hidden="true">·</span>
+        <span id="footer-data-dir" class="footer-path" title=""></span>
+        <span class="footer-sep" aria-hidden="true">·</span>
+        <span id="footer-privacy" class="footer-note">无联网、无遥测</span>
+      </div>
+      <div class="lang-control">
+        <label id="lang-label" for="lang-select" class="control-label">语言</label>
+        <select id="lang-select" class="select-input">
+          <option value="auto">自动</option>
+          <option value="zh">中文</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+    </footer>
+  </div>
+
+  <!-- In-App Confirmation Modal -->
+  <div id="modal-backdrop" class="modal-backdrop" hidden>
+    <div
+      id="modal-dialog"
+      class="modal-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-title"
+      aria-describedby="modal-message"
+    >
+      <div class="modal-header">
+        <span id="modal-badge" class="modal-badge" aria-hidden="true">!</span>
+        <h3 id="modal-title" class="modal-title">确认操作</h3>
+      </div>
+
+      <div id="modal-warning-box" class="modal-warning-box" hidden>
+        <strong id="modal-warning-title" class="modal-warning-title"></strong>
+        <p id="modal-warning-detail" class="modal-warning-detail"></p>
+      </div>
+
+      <p id="modal-message" class="modal-message"></p>
+
+      <div class="modal-actions">
+        <button id="modal-cancel" type="button" class="btn btn-secondary">取消</button>
+        <button id="modal-confirm" type="button" class="btn btn-primary">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
