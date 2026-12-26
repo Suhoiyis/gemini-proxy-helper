@@ -5,8 +5,10 @@
 
 pub mod config;
 pub mod models;
+pub mod ops;
 pub mod platform;
 pub mod probe;
 pub mod profile;
 pub mod proxy;
+pub mod status;
 pub mod strings;
