@@ -2,6 +2,7 @@
 members = [
     "crates/proxy-helper-core",
     "crates/proxy-helper-cli",
+    "src-tauri",
 ]
 resolver = "2"
 
