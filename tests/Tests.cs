@@ -24,8 +24,10 @@ namespace GeminiProxyHelper.Tests
             Run("ProxyCore.DetectPort precedence", TestDetectPort);
             Run("ProxyCore.IsListening IPv4/IPv6", TestIsListening);
             Run("ConfigOps.NoProxyHasLoopback and EnvMatchesValues", TestEnvMatching);
+            Run("ConfigOps.IsGlobalProxyEnvClean and LaunchState round-trip", TestGlobalCleanAndLaunchState);
             Run("ConfigOps.Argo JSON apply/merge/corrupt/rollback", TestArgoOps);
             Run("Settings.Load/Save LoadedFromFile", TestSettingsRoundTrip);
+            Run("GeminiProbeRunner.MatchLaunchState", TestMatchLaunchState);
             Run("GeminiProbeRunner.AnalyzeConnections", TestAnalyzeConnections);
             Run("GeminiProbeRunner.TryQueryTcpConnections smoke", TestQueryTcpSmoke);
             Run("GeminiProbeRunner.AnalyzeUdpEndpoints", TestAnalyzeUdpEndpoints);
@@ -284,6 +286,72 @@ namespace GeminiProxyHelper.Tests
             AssertFalse(ConfigOps.EnvMatchesValues("127.0.0.1", 7897, "http://127.0.0.1:7897", "http://127.0.0.1:7898", "localhost,127.0.0.1,::1"), "https mismatch");
         }
 
+        private static void TestGlobalCleanAndLaunchState()
+        {
+            AssertTrue(ConfigOps.IsGlobalProxyEnvClean("", ""), "empty is clean");
+            AssertTrue(ConfigOps.IsGlobalProxyEnvClean("   ", null), "whitespace/null is clean");
+            AssertFalse(ConfigOps.IsGlobalProxyEnvClean("http://127.0.0.1:7897", ""), "HTTP_PROXY dirty");
+            AssertFalse(ConfigOps.IsGlobalProxyEnvClean("", "http://127.0.0.1:7897"), "HTTPS_PROXY dirty");
+
+            string dir = CreateTempDir();
+            string path = Path.Combine(dir, "launch.json");
+            try
+            {
+                AssertTrue(ConfigOps.ReadLaunchState(path) == null, "missing launch state is null");
+
+                LaunchState st = new LaunchState();
+                st.Pid = 4242;
+                st.StartTimeUtcTicks = 1234567890L;
+                st.ProxyUrl = "http://127.0.0.1:7897";
+                st.Injected = true;
+                ConfigOps.SaveLaunchState(st, path);
+
+                LaunchState loaded = ConfigOps.ReadLaunchState(path);
+                AssertTrue(loaded != null, "loaded launch state non-null");
+                AssertEqual(4242, loaded.Pid, "pid round-trip");
+                AssertEqual(1234567890L, loaded.StartTimeUtcTicks, "ticks round-trip");
+                AssertEqual("http://127.0.0.1:7897", loaded.ProxyUrl, "proxy url round-trip");
+                AssertTrue(loaded.Injected, "injected round-trip");
+
+                ConfigOps.ClearLaunchState(path);
+                AssertFalse(File.Exists(path), "clear removes launch state");
+
+                File.WriteAllText(path, "{bad json", new UTF8Encoding(false));
+                AssertTrue(ConfigOps.ReadLaunchState(path) == null, "corrupt launch state returns null");
+            }
+            finally { SafeDeleteDir(dir); }
+        }
+
+        private static void TestMatchLaunchState()
+        {
+            long baseTicks = new DateTime(2026, 12, 27, 0, 0, 0, DateTimeKind.Utc).Ticks;
+            LaunchState st = new LaunchState();
+            st.Pid = 1234;
+            st.StartTimeUtcTicks = baseTicks;
+            st.ProxyUrl = "http://127.0.0.1:7897";
+            st.Injected = true;
+
+            GeminiProbe ok = new GeminiProbe();
+            GeminiProbeRunner.MatchLaunchState(st, 1234, baseTicks + TimeSpan.TicksPerSecond, "127.0.0.1", 7897, ok);
+            AssertTrue(ok.LaunchedWithProxy, "exact match within 2s");
+            AssertEqual("http://127.0.0.1:7897", ok.LaunchedProxyUrl, "records launched proxy url");
+
+            GeminiProbe portMismatch = new GeminiProbe();
+            GeminiProbeRunner.MatchLaunchState(st, 1234, baseTicks, "127.0.0.1", 7898, portMismatch);
+            AssertFalse(portMismatch.LaunchedWithProxy, "port mismatch is not LaunchedWithProxy");
+            AssertEqual("http://127.0.0.1:7897", portMismatch.LaunchedProxyUrl, "still records launched url");
+
+            GeminiProbe pidMismatch = new GeminiProbe();
+            GeminiProbeRunner.MatchLaunchState(st, 5678, baseTicks, "127.0.0.1", 7897, pidMismatch);
+            AssertFalse(pidMismatch.LaunchedWithProxy, "pid mismatch ignored");
+            AssertEqual("", pidMismatch.LaunchedProxyUrl, "pid mismatch leaves url empty");
+
+            GeminiProbe pidReuse = new GeminiProbe();
+            GeminiProbeRunner.MatchLaunchState(st, 1234, baseTicks + TimeSpan.TicksPerSecond * 10, "127.0.0.1", 7897, pidReuse);
+            AssertFalse(pidReuse.LaunchedWithProxy, "pid reuse rejected by start time");
+            AssertEqual("", pidReuse.LaunchedProxyUrl, "pid reuse leaves url empty");
+        }
+
         private static void TestArgoOps()
         {
             string dir = CreateTempDir();
@@ -469,15 +537,75 @@ namespace GeminiProxyHelper.Tests
             gemOk.PublicEstablished = 0;
             gemOk.UdpTableOk = true;
             gemOk.NonLoopbackUdpCount = 0;
+            gemOk.LaunchedWithProxy = true;
+            gemOk.LaunchedProxyUrl = "http://127.0.0.1:7897";
 
+            // Global env clean + Gemini launched with matching process proxy -> Ready
             StatusReport ready = StatusCollector.BuildReport(
                 "127.0.0.1", 7897, sysOk, true, "off", argoOk,
-                "http://127.0.0.1:7897", "http://127.0.0.1:7897", "localhost,127.0.0.1,::1", gemOk);
-            AssertTrue(ready.Ready, "all green is ready");
+                "", "", "", gemOk);
+            AssertTrue(ready.Ready, "clean global env + injected Gemini is ready");
+            AssertTrue(ready.GlobalEnvClean, "global env marked clean");
             AssertFalse(ready.UdpWarning, "0 udp has no warning");
             AssertEqual(0, ready.NotReadyCount, "ready attention count is 0");
             AssertEqual(8, ready.Items.Count, "report has 8 check items");
+            AssertEqual(CheckLevel.Ok, ready.Items[4].Level, "env isolation item is Ok");
             AssertEqual(CheckLevel.Ok, ready.Items[7].Level, "0 udp item is Ok");
+
+            // Global env dirty -> Fail and not Ready (even if Gemini is injected)
+            StatusReport dirtyGlobal = StatusCollector.BuildReport(
+                "127.0.0.1", 7897, sysOk, true, "off", argoOk,
+                "http://127.0.0.1:7897", "http://127.0.0.1:7897", "localhost,127.0.0.1,::1", gemOk);
+            AssertFalse(dirtyGlobal.Ready, "dirty global env blocks ready");
+            AssertFalse(dirtyGlobal.GlobalEnvClean, "dirty global env flagged");
+            AssertEqual(CheckLevel.Fail, dirtyGlobal.Items[4].Level, "dirty global env level is Fail");
+
+            // Global env clean + Gemini NOT running -> Ready
+            GeminiProbe gemIdle = new GeminiProbe();
+            StatusReport idleReady = StatusCollector.BuildReport(
+                "127.0.0.1", 7897, sysOk, true, "off", argoOk,
+                "", "", "", gemIdle);
+            AssertTrue(idleReady.Ready, "clean global env + idle Gemini is ready");
+            AssertEqual(CheckLevel.Ok, idleReady.Items[4].Level, "idle env isolation is Ok");
+
+            // Global env clean + Gemini launched with different proxy port -> Fail
+            GeminiProbe gemWrongPort = new GeminiProbe();
+            gemWrongPort.Running = true;
+            gemWrongPort.ProcessCount = 4;
+            gemWrongPort.NetstatOk = true;
+            gemWrongPort.LaunchedWithProxy = false;
+            gemWrongPort.LaunchedProxyUrl = "http://127.0.0.1:7897";
+            StatusReport wrongLaunch = StatusCollector.BuildReport(
+                "127.0.0.1", 7898, sysOk, true, "off", argoOk,
+                "", "", "", gemWrongPort);
+            AssertFalse(wrongLaunch.Ready, "launched proxy mismatch blocks ready");
+            AssertEqual(CheckLevel.Fail, wrongLaunch.Items[4].Level, "launched proxy mismatch is Fail");
+
+            // Global env clean + Gemini running without Helper launch and no Connector established -> Fail
+            GeminiProbe gemNotInjected = new GeminiProbe();
+            gemNotInjected.Running = true;
+            gemNotInjected.ProcessCount = 4;
+            gemNotInjected.NetstatOk = true;
+            gemNotInjected.ConnectorEstablished = 0;
+            gemNotInjected.PublicEstablished = 0;
+            StatusReport notInjected = StatusCollector.BuildReport(
+                "127.0.0.1", 7897, sysOk, true, "off", argoOk,
+                "", "", "", gemNotInjected);
+            AssertFalse(notInjected.Ready, "uninjected Gemini with no connector traffic blocks ready");
+            AssertEqual(CheckLevel.Fail, notInjected.Items[4].Level, "uninjected Gemini level is Fail");
+
+            // Global env clean + Connector actively connected to target proxy -> Ready
+            GeminiProbe gemActiveConn = new GeminiProbe();
+            gemActiveConn.Running = true;
+            gemActiveConn.ProcessCount = 4;
+            gemActiveConn.NetstatOk = true;
+            gemActiveConn.ConnectorEstablished = 1;
+            gemActiveConn.PublicEstablished = 0;
+            StatusReport activeConn = StatusCollector.BuildReport(
+                "127.0.0.1", 7897, sysOk, true, "off", argoOk,
+                "", "", "", gemActiveConn);
+            AssertTrue(activeConn.Ready, "clean global env + active Connector via proxy is ready");
+            AssertEqual(CheckLevel.Ok, activeConn.Items[4].Level, "active Connector env isolation is Ok");
 
             // Non-loopback UDP while TUN off raises advisory UdpWarning without breaking TCP Ready
             GeminiProbe gemUdp = new GeminiProbe();
@@ -488,16 +616,18 @@ namespace GeminiProxyHelper.Tests
             gemUdp.PublicEstablished = 0;
             gemUdp.UdpTableOk = true;
             gemUdp.NonLoopbackUdpCount = 2;
+            gemUdp.LaunchedWithProxy = true;
+            gemUdp.LaunchedProxyUrl = "http://127.0.0.1:7897";
             StatusReport udpWarn = StatusCollector.BuildReport(
                 "127.0.0.1", 7897, sysOk, true, "off", argoOk,
-                "http://127.0.0.1:7897", "http://127.0.0.1:7897", "localhost,127.0.0.1,::1", gemUdp);
+                "", "", "", gemUdp);
             AssertTrue(udpWarn.Ready && udpWarn.UdpWarning, "udp activity raises UdpWarning while TCP stays Ready");
             AssertEqual(CheckLevel.Warn, udpWarn.Items[7].Level, "udp warn item level");
 
             // Non-loopback UDP while TUN on is Info (handled by TUN)
             StatusReport udpTun = StatusCollector.BuildReport(
                 "127.0.0.1", 7897, sysOk, true, "on", argoOk,
-                "http://127.0.0.1:7897", "http://127.0.0.1:7897", "localhost,127.0.0.1,::1", gemUdp);
+                "", "", "", gemUdp);
             AssertFalse(udpTun.UdpWarning, "udp under TUN does not raise advisory warning");
             AssertEqual(CheckLevel.Info, udpTun.Items[7].Level, "udp under TUN is Info");
 
@@ -507,16 +637,18 @@ namespace GeminiProxyHelper.Tests
             gemUdpFail.ProcessCount = 4;
             gemUdpFail.NetstatOk = true;
             gemUdpFail.UdpTableOk = false;
+            gemUdpFail.LaunchedWithProxy = true;
+            gemUdpFail.LaunchedProxyUrl = "http://127.0.0.1:7897";
             StatusReport udpFail = StatusCollector.BuildReport(
                 "127.0.0.1", 7897, sysOk, true, "off", argoOk,
-                "http://127.0.0.1:7897", "http://127.0.0.1:7897", "localhost,127.0.0.1,::1", gemUdpFail);
+                "", "", "", gemUdpFail);
             AssertEqual(CheckLevel.Warn, udpFail.Items[7].Level, "udp table failure is Warn");
             AssertFalse(udpFail.UdpWarning, "udp table failure does not falsely claim UDP sockets detected");
 
             // System proxy port mismatch must NOT be ready
             StatusReport mismatch = StatusCollector.BuildReport(
                 "127.0.0.1", 7898, sysOk, true, "off", argoOk,
-                "http://127.0.0.1:7898", "http://127.0.0.1:7898", "localhost,127.0.0.1,::1", gemOk);
+                "", "", "", gemOk);
             AssertFalse(mismatch.Ready, "sys proxy mismatch is not ready");
             AssertTrue(mismatch.NotReadyCount >= 1, "sys proxy mismatch counted");
 
@@ -525,23 +657,25 @@ namespace GeminiProxyHelper.Tests
             gemNetFail.Running = true;
             gemNetFail.ProcessCount = 2;
             gemNetFail.NetstatOk = false;
+            gemNetFail.LaunchedWithProxy = true;
+            gemNetFail.LaunchedProxyUrl = "http://127.0.0.1:7897";
             StatusReport netFail = StatusCollector.BuildReport(
                 "127.0.0.1", 7897, sysOk, true, "off", argoOk,
-                "http://127.0.0.1:7897", "http://127.0.0.1:7897", "localhost,127.0.0.1,::1", gemNetFail);
+                "", "", "", gemNetFail);
             AssertFalse(netFail.Ready, "netstat failure is not ready");
             AssertEqual(1, netFail.NotReadyCount, "netstat failure counted as attention");
 
-            // HTTPS_PROXY-only mismatch names HTTPS_PROXY
-            StatusReport httpsMismatch = StatusCollector.BuildReport(
+            // HTTPS_PROXY-only dirty global env names HTTPS_PROXY
+            StatusReport httpsDirty = StatusCollector.BuildReport(
                 "127.0.0.1", 7897, sysOk, true, "off", argoOk,
-                "http://127.0.0.1:7897", "http://127.0.0.1:7898", "localhost,127.0.0.1,::1", gemOk);
-            AssertFalse(httpsMismatch.Ready, "https mismatch not ready");
-            AssertTrue(httpsMismatch.Items[4].Detail.IndexOf("HTTPS_PROXY", StringComparison.Ordinal) >= 0, "mentions HTTPS_PROXY");
+                "", "http://127.0.0.1:7898", "", gemOk);
+            AssertFalse(httpsDirty.Ready, "https dirty not ready");
+            AssertTrue(httpsDirty.Items[4].Detail.IndexOf("HTTPS_PROXY", StringComparison.Ordinal) >= 0, "mentions HTTPS_PROXY");
 
             // TUN on
             StatusReport tunOn = StatusCollector.BuildReport(
                 "127.0.0.1", 7897, sysOk, true, "on", argoOk,
-                "http://127.0.0.1:7897", "http://127.0.0.1:7897", "localhost,127.0.0.1,::1", gemOk);
+                "", "", "", gemOk);
             AssertTrue(tunOn.TunOn && !tunOn.Ready, "tun on blocks ready");
         }
 
@@ -559,8 +693,14 @@ namespace GeminiProxyHelper.Tests
             AssertTrue(Cli.ParseArgs(new string[] { "--status", "--port", "0" }).BadArg, "port 0 rejected");
             AssertTrue(Cli.ParseArgs(new string[] { "--status", "--lang", "fr" }).BadArg, "lang fr rejected");
             AssertTrue(Cli.ParseArgs(new string[] { "--apply", "--rollback" }).BadArg, "multiple commands rejected");
+            AssertTrue(Cli.ParseArgs(new string[] { "--launch", "--apply" }).BadArg, "launch + apply rejected");
             AssertTrue(Cli.ParseArgs(new string[] { "--help", "--unknown" }).BadArg, "help + unknown rejected");
             AssertTrue(Cli.ParseArgs(new string[] { "--status", "--host", "bad host" }).BadArg, "invalid host rejected");
+
+            CliOptions launchOk = Cli.ParseArgs(new string[] { "--launch", "--port", "7897" });
+            AssertFalse(launchOk.BadArg, "valid launch args");
+            AssertEqual("launch", launchOk.Command, "launch cmd");
+            AssertEqual((int?)7897, launchOk.Port, "launch port 7897");
         }
     }
 }

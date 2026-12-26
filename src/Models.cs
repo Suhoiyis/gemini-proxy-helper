@@ -13,6 +13,7 @@ namespace GeminiProxyHelper
 
         public static readonly string DataDir = Path.Combine(LocalAppData, "GeminiProxyHelper");
         public static readonly string SettingsFile = Path.Combine(DataDir, "settings.json");
+        public static readonly string LaunchStateFile = Path.Combine(DataDir, "launch.json");
         public static readonly string BackupDir = Path.Combine(DataDir, "backups");
         public static readonly string LogFile = Path.Combine(DataDir, "helper.log");
 
@@ -139,6 +140,14 @@ namespace GeminiProxyHelper
         }
     }
 
+    public class LaunchState
+    {
+        public int Pid;
+        public long StartTimeUtcTicks;
+        public string ProxyUrl = "";
+        public bool Injected;
+    }
+
     public class PortDetection
     {
         public string Host = "127.0.0.1";
@@ -187,6 +196,8 @@ namespace GeminiProxyHelper
         public bool NetstatOk;
         public int NonLoopbackUdpCount;
         public bool UdpTableOk;
+        public bool LaunchedWithProxy;
+        public string LaunchedProxyUrl = "";
     }
 
     public class StatusReport
@@ -196,6 +207,7 @@ namespace GeminiProxyHelper
         public string TunState = "unknown"; // on | off | unknown
         public ArgoState Argo = new ArgoState();
         public bool EnvOk;
+        public bool GlobalEnvClean;
         public string HttpEnv = "";
         public string HttpsEnv = "";
         public string NoProxyEnv = "";

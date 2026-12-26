@@ -171,18 +171,92 @@ namespace GeminiProxyHelper
             BroadcastEnvironmentChange();
         }
 
-        public static void RemoveEnv()
+        public static bool RemoveEnv()
         {
+            bool removedAny = false;
+            string[] names = new string[] { "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY" };
             using (RegistryKey key = Registry.CurrentUser.OpenSubKey(EnvironmentSubKey, true))
             {
                 if (key != null)
                 {
-                    key.DeleteValue("HTTP_PROXY", false);
-                    key.DeleteValue("HTTPS_PROXY", false);
-                    key.DeleteValue("NO_PROXY", false);
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        object existing = key.GetValue(names[i], null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                        if (existing != null)
+                        {
+                            key.DeleteValue(names[i], false);
+                            removedAny = true;
+                        }
+                    }
                 }
             }
-            BroadcastEnvironmentChange();
+            if (removedAny)
+            {
+                BroadcastEnvironmentChange();
+            }
+            return removedAny;
+        }
+
+        public static bool IsGlobalProxyEnvClean(string httpEnv, string httpsEnv)
+        {
+            return string.IsNullOrWhiteSpace(httpEnv) && string.IsNullOrWhiteSpace(httpsEnv);
+        }
+
+        public static LaunchState ReadLaunchState()
+        {
+            return ReadLaunchState(AppPaths.LaunchStateFile);
+        }
+
+        public static LaunchState ReadLaunchState(string filePath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return null;
+                string text = File.ReadAllText(filePath, Encoding.UTF8);
+                return Js.Deserialize<LaunchState>(text);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static void SaveLaunchState(LaunchState state)
+        {
+            SaveLaunchState(state, AppPaths.LaunchStateFile);
+        }
+
+        public static void SaveLaunchState(LaunchState state, string filePath)
+        {
+            if (state == null || string.IsNullOrEmpty(filePath)) return;
+            try
+            {
+                WriteTextAtomic(filePath, Js.Serialize(state));
+            }
+            catch (Exception ex)
+            {
+                Log.Write("SaveLaunchState failed: " + ex.Message);
+            }
+        }
+
+        public static void ClearLaunchState()
+        {
+            ClearLaunchState(AppPaths.LaunchStateFile);
+        }
+
+        public static void ClearLaunchState(string filePath)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
+                {
+                    File.Delete(filePath);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("ClearLaunchState failed: " + ex.Message);
+            }
         }
 
         public static bool NoProxyHasLoopback(string noProxy)

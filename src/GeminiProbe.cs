@@ -463,12 +463,33 @@ namespace GeminiProxyHelper
             }
         }
 
+        public static void MatchLaunchState(
+            LaunchState state,
+            int livePid,
+            long liveStartTimeUtcTicks,
+            string targetHost,
+            int targetPort,
+            GeminiProbe probe)
+        {
+            if (state == null || probe == null || !state.Injected || state.Pid <= 0 || state.Pid != livePid)
+                return;
+            long diff = Math.Abs(liveStartTimeUtcTicks - state.StartTimeUtcTicks);
+            if (diff > TimeSpan.TicksPerSecond * 2)
+                return;
+            probe.LaunchedProxyUrl = state.ProxyUrl ?? "";
+            probe.LaunchedWithProxy = string.Equals(
+                probe.LaunchedProxyUrl,
+                ProxyCore.ProxyUrl(targetHost, targetPort),
+                StringComparison.OrdinalIgnoreCase);
+        }
+
         public static GeminiProbe Run(string targetHost, int targetPort)
         {
             GeminiProbe probe = new GeminiProbe();
             HashSet<int> geminiPids = new HashSet<int>();
             HashSet<int> connectorPids = new HashSet<int>();
             int selfPid = Process.GetCurrentProcess().Id;
+            LaunchState launchState = ConfigOps.ReadLaunchState();
 
             Process[] all = Process.GetProcesses();
             foreach (Process p in all)
@@ -481,6 +502,15 @@ namespace GeminiProxyHelper
                     geminiPids.Add(p.Id);
                     if (string.Equals(name, "GeminiConnector", StringComparison.OrdinalIgnoreCase))
                         connectorPids.Add(p.Id);
+                    if (launchState != null && launchState.Injected && p.Id == launchState.Pid)
+                    {
+                        try
+                        {
+                            long startTicks = p.StartTime.ToUniversalTime().Ticks;
+                            MatchLaunchState(launchState, p.Id, startTicks, targetHost, targetPort, probe);
+                        }
+                        catch { }
+                    }
                 }
                 catch { }
                 finally { p.Dispose(); }

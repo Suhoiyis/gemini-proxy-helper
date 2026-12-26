@@ -848,7 +848,7 @@ namespace GeminiProxyHelper
                     if (running)
                     {
                         DialogResult rs = ShowMessageBox(L.T("MsgAskRestartApply"), MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                        if (rs == DialogResult.Yes) DoRestartAsync();
+                        if (rs == DialogResult.Yes) DoRestartAsync(true);
                     }
                 });
             });
@@ -885,7 +885,7 @@ namespace GeminiProxyHelper
                 if (running)
                 {
                     DialogResult rs = ShowMessageBox(L.T("MsgAskRestartRollback"), MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                    if (rs == DialogResult.Yes) DoRestartAsync();
+                    if (rs == DialogResult.Yes) DoRestartAsync(false);
                 }
             });
         }
@@ -897,20 +897,30 @@ namespace GeminiProxyHelper
                 DialogResult c = ShowMessageBox(L.T("ConfirmRestart"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (c != DialogResult.Yes) return;
             }
-            DoRestartAsync();
+            DoRestartAsync(null);
         }
 
-        private void DoRestartAsync()
+        private void DoRestartAsync(bool? forceInject)
         {
             int port;
             bool hasPort = TryParsePort(out port);
             string host = _host;
-            AppendLog(L.T("LogRestart"));
             OpResult res = null;
             StatusReport report = null;
+            bool usedInject = false;
             RunBackground(delegate
             {
-                res = Ops.RestartGemini();
+                bool injectProxy;
+                if (forceInject.HasValue)
+                {
+                    injectProxy = forceInject.Value && hasPort;
+                }
+                else
+                {
+                    injectProxy = hasPort && ProxyCore.IsListening(host, port) && ProxyCore.ReadTunState() != "on";
+                }
+                usedInject = injectProxy;
+                res = Ops.LaunchGemini(host, port, injectProxy);
                 if (res.Ok)
                 {
                     for (int i = 0; i < 8; i++)
@@ -923,6 +933,8 @@ namespace GeminiProxyHelper
                 }
             }, delegate
             {
+                if (usedInject) AppendLog(L.F("LogRestartProxy", ProxyCore.ProxyUrl(host, port)));
+                else AppendLog(L.T("LogRestartDirect"));
                 if (res == null || !res.Ok)
                 {
                     string msg = res == null ? "unknown error" : res.Message;

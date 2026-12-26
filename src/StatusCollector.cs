@@ -45,7 +45,7 @@ namespace GeminiProxyHelper
             r.HttpEnv = httpEnv ?? "";
             r.HttpsEnv = httpsEnv ?? "";
             r.NoProxyEnv = noProxyEnv ?? "";
-            r.EnvOk = ConfigOps.EnvMatchesValues(h, port, r.HttpEnv, r.HttpsEnv, r.NoProxyEnv);
+            r.GlobalEnvClean = ConfigOps.IsGlobalProxyEnvClean(r.HttpEnv, r.HttpsEnv);
             r.Gemini = gemini ?? new GeminiProbe();
 
             int attention = 0;
@@ -133,37 +133,48 @@ namespace GeminiProxyHelper
             CheckItem envItem = new CheckItem();
             envItem.Name = L.T("CheckEnv");
             string expected = r.TargetUrl;
-            bool httpMatch = string.Equals(r.HttpEnv, expected, StringComparison.OrdinalIgnoreCase);
-            bool httpsMatch = string.Equals(r.HttpsEnv, expected, StringComparison.OrdinalIgnoreCase);
-            if (r.EnvOk)
+            if (!r.GlobalEnvClean)
             {
-                envItem.Level = CheckLevel.Ok;
-                envItem.Detail = L.F("DetailEnvOk", expected);
-            }
-            else if (!httpMatch || !httpsMatch)
-            {
+                r.EnvOk = false;
                 envItem.Level = CheckLevel.Fail;
-                string unset = L.T("Unset");
-                if (!httpMatch && !httpsMatch)
-                {
-                    string cur = string.IsNullOrEmpty(r.HttpEnv) ? unset : r.HttpEnv;
-                    envItem.Detail = L.F("DetailEnvBadVar", "HTTP_PROXY / HTTPS_PROXY", cur, expected);
-                }
-                else if (!httpMatch)
-                {
-                    string cur = string.IsNullOrEmpty(r.HttpEnv) ? unset : r.HttpEnv;
-                    envItem.Detail = L.F("DetailEnvBadVar", "HTTP_PROXY", cur, expected);
-                }
+                bool hasHttp = !string.IsNullOrWhiteSpace(r.HttpEnv);
+                bool hasHttps = !string.IsNullOrWhiteSpace(r.HttpsEnv);
+                if (hasHttp && hasHttps)
+                    envItem.Detail = L.F("DetailEnvGlobalDirty", "HTTP_PROXY / HTTPS_PROXY", r.HttpEnv);
+                else if (hasHttp)
+                    envItem.Detail = L.F("DetailEnvGlobalDirty", "HTTP_PROXY", r.HttpEnv);
                 else
-                {
-                    string cur = string.IsNullOrEmpty(r.HttpsEnv) ? unset : r.HttpsEnv;
-                    envItem.Detail = L.F("DetailEnvBadVar", "HTTPS_PROXY", cur, expected);
-                }
+                    envItem.Detail = L.F("DetailEnvGlobalDirty", "HTTPS_PROXY", r.HttpsEnv);
+            }
+            else if (!r.Gemini.Running)
+            {
+                r.EnvOk = true;
+                envItem.Level = CheckLevel.Ok;
+                envItem.Detail = L.F("DetailEnvCleanIdle", expected);
+            }
+            else if (r.Gemini.LaunchedWithProxy)
+            {
+                r.EnvOk = true;
+                envItem.Level = CheckLevel.Ok;
+                envItem.Detail = L.F("DetailEnvInjected", expected);
+            }
+            else if (!string.IsNullOrEmpty(r.Gemini.LaunchedProxyUrl))
+            {
+                r.EnvOk = false;
+                envItem.Level = CheckLevel.Fail;
+                envItem.Detail = L.F("DetailEnvInjectedMismatch", r.Gemini.LaunchedProxyUrl, expected);
+            }
+            else if (r.Gemini.NetstatOk && r.Gemini.ConnectorEstablished > 0 && r.Gemini.PublicEstablished == 0)
+            {
+                r.EnvOk = true;
+                envItem.Level = CheckLevel.Ok;
+                envItem.Detail = L.F("DetailEnvCleanActive", expected);
             }
             else
             {
+                r.EnvOk = false;
                 envItem.Level = CheckLevel.Fail;
-                envItem.Detail = L.T("DetailEnvBadNoProxy");
+                envItem.Detail = L.T("DetailEnvNotInjected");
             }
             r.Items.Add(envItem);
             if (envItem.Level == CheckLevel.Fail) attention++;

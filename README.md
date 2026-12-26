@@ -10,9 +10,9 @@
 [![Dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)](#隐私与安全)
 [![Telemetry](https://img.shields.io/badge/telemetry-none-lightgrey)](#隐私与安全)
 
-一个免安装、免管理员权限、按需运行的 Windows 小工具：检查 Gemini 桌面端各组件是否真的走了你的系统代理，把当前代理端口同步到用户级环境变量与原生开关，在 Clash 换端口时一键跟进，也能一键干净回滚。不修改 Gemini 任何程序文件，不注入，不做二进制补丁。
+一个免安装、免管理员权限、按需运行的 Windows 小工具：检查 Gemini 桌面端各组件是否真的走了你的系统代理，**仅在启动 Gemini 时向其子进程注入代理环境变量（不污染全局 `HKCU\Environment`）**，并同步原生开关，在 Clash 换端口或关闭 Clash 时互不干扰，也能一键干净回滚。不修改 Gemini 任何程序文件，不注入，不做二进制补丁。
 
-> **English TL;DR** — A tiny Windows utility that makes the Gemini desktop app (GUI, native Argo, and the Go-sidecar Connector) route all traffic through your existing system HTTP proxy (e.g. Clash Verge on `127.0.0.1:7897`) **without TUN mode**. It only touches user-level configuration, ships a GUI and a CLI, stores no telemetry, and requires no admin rights.
+> **English TL;DR** — A tiny Windows utility that makes the Gemini desktop app (GUI, native Argo, and the Go-sidecar Connector) route all traffic through your existing system HTTP proxy (e.g. Clash Verge on `127.0.0.1:7897`) **without TUN mode** and **without polluting global `HTTP_PROXY`/`HTTPS_PROXY`**. Proxy environment variables are injected per-process when launching Gemini via this tool (GUI button or `--launch`).
 
 ---
 
@@ -82,13 +82,13 @@ flowchart LR
 
 ## 功能特性
 
-- **一眼看清现状**：一次性检查端口监听、系统代理、TUN 状态（识别 Clash Verge）、原生 Argo 开关、用户环境变量、Gemini 进程、Connector 出站与 UDP / WebRTC 活动；窗口打开期间支持定时自动刷新（默认每 30 秒，可切换关闭 / 15 秒 / 30 秒 / 1 分钟）。
-- **一键应用 / 修复**：写入用户级 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`，并把 `EnableProxyResolver` 合并进 `sys_preferences.json`（保留其它键，写前自动备份）。
-- **端口自动跟进**：Clash 换端口后，打开工具即可看到“用户环境变量未同步”，点「自动识别」或手动填端口后再应用即可。
-- **一键回滚**：删除本工具写入的三个用户级环境变量与 `EnableProxyResolver` 键（保留其它键，写前自动备份）。
-- **协助重启 Gemini**：如果 Gemini 正在运行，可直接由工具结束旧进程并通过资源管理器重新启动，让新环境变量生效。
+- **一眼看清现状**：一次性检查端口监听、系统代理、TUN 状态（识别 Clash Verge）、原生 Argo 开关、**代理环境隔离（全局环境变量是否干净 + Gemini 进程是否注入启动）**、Gemini 进程、Connector 出站与 UDP / WebRTC 活动；窗口打开期间支持定时自动刷新（默认每 30 秒，可切换关闭 / 15 秒 / 30 秒 / 1 分钟）。
+- **一键应用 / 修复**：启用 `sys_preferences.json` 的 `EnableProxyResolver`（保留其它键，写前自动备份），并自动清理旧版残留的全局 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`，避免关闭 Clash 后影响其它软件上网。
+- **进程级代理启动（不污染整机）**：通过「启动 / 重启 Gemini」或 CLI `--launch` 启动 Gemini 时，仅在代理端口监听且 TUN 关闭的情况下，向 Gemini 子进程环境块注入 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`；Clash 未运行时则以干净环境启动。
+- **端口自动跟进**：Clash 换端口后，打开工具即可看到状态提示，点「自动识别」→「应用 / 修复」并重启 Gemini 即可。
+- **一键回滚**：删除 `EnableProxyResolver` 键（保留其它键，写前自动备份）、清除全局残留代理环境变量与进程启动记录 `launch.json`。
 - **中英双语界面**：默认跟随系统语言，可随时切换并记住。
-- **CLI 模式**：`--status`、`--apply`、`--sync-port`、`--rollback`，便于脚本或以后接入计划任务。
+- **CLI 模式**：`--status`、`--apply`、`--sync-port`、`--launch`、`--rollback`，便于脚本或快捷方式使用。
 - **克制且可审计**：单个小 EXE、零第三方依赖、不联网、无遥测、不开机自启、不常驻托盘。
 
 ## 系统要求
@@ -162,15 +162,17 @@ GeminiProxyHelper.exe --help                        显示用法
 GeminiProxyHelper.exe --status    [--port N] [--host H] [--lang zh|en] [--out FILE]
 GeminiProxyHelper.exe --apply     [--port N] [--host H] [--lang zh|en] [--out FILE]
 GeminiProxyHelper.exe --sync-port [--port N] [--host H] [--lang zh|en] [--out FILE]
+GeminiProxyHelper.exe --launch    [--port N] [--host H] [--lang zh|en] [--out FILE]
 GeminiProxyHelper.exe --rollback  [--lang zh|en] [--out FILE]
 ```
 
 | 参数 | 说明 |
 |---|---|
 | `--status` | 只读检查并输出状态报告；TCP 就绪返回 `0`（含提示性 UDP 告警），未就绪 / TUN 开启返回 `1` |
-| `--apply` | 写入环境变量与原生开关并保存端口设置；成功返回 `0` |
-| `--sync-port` | 按当前识别或指定的端口重新应用（同步端口） |
-| `--rollback` | 移除本工具写入的环境变量与原生开关 |
+| `--apply` | 启用原生开关、清理旧版残留全局代理环境变量并保存目标端口；成功返回 `0` |
+| `--sync-port` | 按当前识别或指定的端口重新应用（更新目标端口、确保原生开关启用且全局环境变量干净） |
+| `--launch` | 自动检测端口与 TUN：若端口在监听且 TUN 关闭，则确保原生开关启用与全局干净后，仅向 Gemini 进程注入代理并重启；否则以干净环境启动 |
+| `--rollback` | 移除原生开关、全局残留代理环境变量与启动记录 `launch.json` |
 | `--port N` | 指定端口（1–65535），不填则自动识别 |
 | `--host H` | 指定代理主机，默认取系统代理中的主机，否则 `127.0.0.1` |
 | `--lang zh\|en` | 输出语言（不写回设置） |
@@ -194,17 +196,20 @@ GeminiProxyHelper.exe --rollback  [--lang zh|en] [--out FILE]
 
 ## 工作原理
 
-本工具**只写用户级配置**，不触碰 Gemini 程序文件、快捷方式或系统代理设置：
+本工具**不污染全局用户环境变量**，不触碰 Gemini 程序文件、快捷方式或系统代理设置：
 
-1. **用户环境变量**（`HKCU\Environment`）
-   - `HTTP_PROXY = http://<host>:<port>`
-   - `HTTPS_PROXY = http://<host>:<port>`
-   - `NO_PROXY = localhost,127.0.0.1,::1`
-   - 写入后广播 `WM_SETTINGCHANGE("Environment")`，使资源管理器启动的新进程能拿到新环境。Connector 使用其内置的 Go gRPC 代理链路读取这些变量。
+1. **进程级代理注入**（启动 Gemini 时生效）
+   - 在启动 `app-*\Gemini.exe` 时，通过 `ProcessStartInfo.EnvironmentVariables` 仅向该子进程注入：
+     - `HTTP_PROXY = http://<host>:<port>`
+     - `HTTPS_PROXY = http://<host>:<port>`
+     - `NO_PROXY = localhost,127.0.0.1,::1`
+   - 其子进程 `GeminiConnector.exe` 自动继承，而整台电脑的 `HKCU\Environment` 保持干净，关闭 Clash Verge 时不会再让 git / curl / npm / Steam++ 等软件撞死端口。
+   - 若旧版或其它工具曾在 `HKCU\Environment` 写入 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`，「应用 / 修复」与「回滚 / 关闭」会一并清除（不影响 `AGENT_BROWSER_PROXY` 等其它变量）。
 2. **原生开关**（`%LOCALAPPDATA%\Google\Gemini\Config\sys_preferences.json`）
    - 合并写入 `"EnableProxyResolver": true`，保留文件中其它已有键；写前把原文件备份到工具数据目录，并通过临时文件原子替换。
-3. **工具设置**（`%LOCALAPPDATA%\GeminiProxyHelper\settings.json`）
-   - 仅记录上次使用的 host、port、界面语言与自动刷新间隔（`AutoRefreshSeconds`）。
+3. **工具设置与启动记录**（`%LOCALAPPDATA%\GeminiProxyHelper\`）
+   - `settings.json`：记录上次使用的 host、port、界面语言与自动刷新间隔（`AutoRefreshSeconds`）。
+   - `launch.json`：记录由本工具启动的 Gemini 主进程 PID、启动时间戳与注入的代理地址（用于防 PID 复用的只读状态判断，不使用 `ReadProcessMemory` 等易触发杀软误报的 API）。
 
 界面层（Chromium）与原生 Argo 本来就会读取 Windows 系统代理；系统代理本身由 Clash 等客户端管理，本工具不会修改它。
 
@@ -228,10 +233,11 @@ GeminiProxyHelper.exe --rollback  [--lang zh|en] [--out FILE]
 | 路径 | 内容 |
 |---|---|
 | `settings.json` | `{"Host":"127.0.0.1","Port":7897,"Language":"auto","AutoRefreshSeconds":30}` |
+| `launch.json` | 最近一次通过本工具启动 Gemini 的 PID、启动时间与注入代理地址（用于状态检测） |
 | `helper.log` | 每次应用 / 同步 / 回滚 / 重启的时间戳日志 |
 | `backups\sys_preferences.<时间戳>.json` | 每次修改 `sys_preferences.json` 前的原始内容备份 |
 
-**回滚**会删除三个用户环境变量，从 `sys_preferences.json` 中移除 `EnableProxyResolver` 键（若移除后为空则删除该文件，否则保留其它键写回），并广播环境变量变更。回滚后重启 Gemini 即恢复原状。
+**回滚**会从 `sys_preferences.json` 中移除 `EnableProxyResolver` 键（若移除后为空则删除该文件，否则保留其它键写回），清除任何旧版残留的全局 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`，并删除 `launch.json`。回滚后以干净环境重启 Gemini 即恢复原状。
 
 **完全卸载**：先点「回滚 / 关闭」（或运行 `--rollback`），重启 Gemini，然后删除 `GeminiProxyHelper.exe` 与 `%LOCALAPPDATA%\GeminiProxyHelper\` 整个目录即可；不残留服务、计划任务或注册表项。
 
@@ -247,7 +253,10 @@ GeminiProxyHelper.exe --rollback  [--lang zh|en] [--out FILE]
 两类组件的代理来源不同：界面层和原生 Argo 跟随系统代理，Connector 跟随用户环境变量。要全部走代理，两处都要保持有效；如果只想要其中一个，工具的状态页会如实指出哪一项未同步。
 
 **Q：会影响到其它程序吗？**
-会。用户级 `HTTP_PROXY` / `HTTPS_PROXY` 也会被之后启动的 curl、git、Python、Go 等命令行程序读取。若此时 Clash 没在运行，这些程序访问外网可能失败。`NO_PROXY` 已排除 `localhost`、`127.0.0.1`、`::1`。点「回滚」即可彻底清除。
+不会。新版不再写入全局用户环境变量 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`，代理只注入给由本工具启动的 Gemini 进程；关闭 Clash Verge 后，命令行、开发工具和其它软件仍可正常直连。若你之前用过旧版，「应用 / 修复」会自动清理残留的全局三项。
+
+**Q：电脑重启后，开机自启的 Gemini 怎么办？**
+由于 Windows 开机自启（`GeminiAppLauncher.exe`）不经过本工具，重启电脑后若在 TUN 关闭的情况下需要 Connector 也走代理，请打开本工具点一次「重启 Gemini」，或使用 `GeminiProxyHelper.exe --launch` 拉起即可（未通过本工具启动时，界面层和原生 Argo 仍可正常走系统代理）。
 
 **Q：会有 DNS 或 WebRTC 泄露吗？实时语音怎么处理？**
 常规聊天、附件与 Connector 的 HTTPS / gRPC 流量经 `HTTP CONNECT` 直接把域名交给代理客户端解析与转发，一般不会触发本地 DNS 解析（但代理规则若含未加 `no-resolve` 的 `GEOIP` / `IP-CIDR`，代理自身仍可能解析本地 DNS）。而 Windows 系统 HTTP 代理只能代理 TCP、无法接管原生 UDP：如果实时语音等功能启动了 WebRTC UDP 通道，工具会在「UDP / WebRTC 活动」项给出 `[WARN]` 与琥珀色横幅提醒，此时建议按需临时切换 Clash Verge 的 TUN 模式（或搭配防火墙出站白名单）。

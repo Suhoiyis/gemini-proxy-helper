@@ -13,9 +13,9 @@
 ## 2. 关键事实与约束
 
 - `sys_preferences.json` 只有开关 `EnableProxyResolver`（PascalCase），**不含端口**；端口由 Chromium 与原生 Argo 从 Windows 系统代理（WinINET）读取。
-- 只有 Connector 需要环境变量：`HTTP_PROXY`、`HTTPS_PROXY` = `http://<host>:<port>`，`NO_PROXY=localhost,127.0.0.1,::1`（用户级，`HKCU\Environment`）。
-- 环境变量是持久化的，但不会热更新到已运行的进程：应用或同步端口后需重启 Gemini。
-- 用户级环境变量写入后需广播 `WM_SETTINGCHANGE("Environment")`，资源管理器才会给新启动的进程新环境。
+- 只有 Connector 需要环境变量：`HTTP_PROXY`、`HTTPS_PROXY` = `http://<host>:<port>`，`NO_PROXY=localhost,127.0.0.1,::1`。**为避免污染整机环境导致关闭 Clash 后其它软件断网，本工具改为在启动 Gemini 时通过 `ProcessStartInfo.EnvironmentVariables` 仅向 Gemini 进程注入**（不写入 `HKCU\Environment`，并主动清除旧版残留的这三项；不影响 `AGENT_BROWSER_PROXY` 等其它变量）。
+- 环境变量不会热更新到已运行的进程：应用或同步端口后需通过本工具重启 Gemini。
+- 不使用 `ReadProcessMemory` / PEB 读取等高风险跨进程检查；改用 `launch.json`（PID + 启动时间戳防复用）结合官方 `GetExtendedTcpTable` 连接检测确认生效状态。
 - Connector 走环境变量依赖其内置的 gRPC-Go 代理链路；若未来版本移除或改用 QUIC，工具只能如实显示“未生效”。
 
 ## 3. 状态检查项
@@ -27,7 +27,7 @@
 | 端口监听 | TCP connect 127.0.0.1:port（短超时） | 能连上 |
 | TUN（可选，Clash Verge） | `verge.yaml` 的 `enable_tun_mode`，兜底 `clash-verge.yaml` 的 `tun.enable` | On / Off / Unknown |
 | 原生 Argo 开关 | `%LOCALAPPDATA%\Google\Gemini\Config\sys_preferences.json` | `EnableProxyResolver == true` |
-| 环境变量 | 用户级 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | 与有效端口一致且 `NO_PROXY` 含本机回环 |
+| 代理环境隔离 | `HKCU\Environment` + `launch.json` + TCP 表 | 全局 `HTTP_PROXY` / `HTTPS_PROXY` 必须为空；Gemini 运行时需匹配本工具注入记录或检测到 Connector 正经目标代理出站 |
 | Gemini 进程 | `Gemini` / `GeminiConnector` / `GeminiAppLauncher` / `GeminiCrashpadHandler` | 运行中 / 未运行 |
 | Connector 连接 | Windows TCP 连接表（`GetExtendedTcpTable`，IPv4 + IPv6）按 PID 过滤 | Connector 到目标代理的 Established 数；Gemini 公网活跃 TCP 直连数（`ESTABLISHED` / `SYN_SENT`） |
 | UDP / WebRTC 活动 | Windows UDP 端口表（`GetExtendedUdpTable`，IPv4 + IPv6）按 PID 过滤 | 非回环 UDP 套接字数（不含 `127.x.x.x` / `::1`）；TUN 关闭且 > 0 时判警告提示 |
@@ -51,17 +51,17 @@ UDP / WebRTC 告警：HTTP 代理只能代理 TCP，无法接管原生 UDP（例
 - **应用 / 修复**：
   1. 校验端口（1-65535）与主机格式；若端口未监听，弹确认提示（允许继续）。
   2. 先合并写 `sys_preferences.json`：确保 `EnableProxyResolver=true`，保留其它已有键；写入前强制将原文件复制到备份目录（备份失败中止写入），并通过临时文件原子替换（`finally` 清理临时文件）。
-  3. 再直接写用户级注册表 `HKCU\Environment` 的 `HTTP_PROXY`、`HTTPS_PROXY` = `http://<host>:<port>`，`NO_PROXY=localhost,127.0.0.1,::1`，最后仅广播一次 `WM_SETTINGCHANGE("Environment")`（1500ms 超时）。
-  4. 保存端口设置；刷新状态；提示重启 Gemini（如正在运行）。
-- **同步端口**：与“应用”相同（同时刷新环境变量与原生开关、保存端口）；已去掉独立的“仅同步环境变量”分支，避免两处状态不一致。
-- **重启 Gemini**（单按钮，未运行时为“启动”）：结束 `Gemini` / `GeminiConnector` / `GeminiAppLauncher` / `GeminiCrashpadHandler` 进程后用资源管理器方式启动 `app-*\Gemini.exe`（取版本号最大者），使新环境生效。
-- **回滚**：确认后删除用户级 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`；删除 `sys_preferences.json` 的 `EnableProxyResolver` 键，若文件因此变空则删除该文件，否则保留其它键原样写回（写前备份）；广播环境变量；提示重启 Gemini。
+  3. 再清理用户级注册表 `HKCU\Environment` 中可能残留的 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`（仅在确实删除了至少一项时广播一次 `WM_SETTINGCHANGE("Environment")`）。不触碰 `AGENT_BROWSER_PROXY` 等其它变量。
+  4. 保存端口设置；刷新状态；提示由本工具重启 Gemini（如正在运行）。
+- **同步端口**：与“应用”相同。
+- **启动 / 重启 Gemini**（单按钮，未运行时为“启动”；CLI `--launch`）：结束 `Gemini` / `GeminiConnector` / `GeminiAppLauncher` / `GeminiCrashpadHandler` 进程后，直接启动 `app-*\Gemini.exe`（取版本号最大者，`UseShellExecute=false`）。若目标端口在监听且 TUN 未开启，则仅往子进程环境块注入 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`；否则以干净环境启动。启动结果写入 `launch.json`。
+- **回滚**：确认后删除 `sys_preferences.json` 的 `EnableProxyResolver` 键（若文件变空则删除，否则保留其它键写回，写前备份）；清除全局残留的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 与 `launch.json`；提示以干净环境重启 Gemini。
 - **刷新**：重新执行全部状态检查；GUI 打开期间默认每 30 秒在后台静默自动刷新一次（可设为关闭 / 15 秒 / 30 秒 / 1 分钟并持久化），操作/弹窗期间自动跳过，关闭窗口即停止定时器。
 
 ## 6. i18n 与 CLI
 
 - UI：默认跟随系统界面语言（zh-CN 用中文，其它用英文），设置里可手动切换并保存。
-- CLI（为将来定时/自动化预留）：`--status`、`--apply`、`--sync-port`、`--rollback`、`--help`（支持 `--port`、`--host`、`--lang`、`--out`）；无参数启动 GUI。交互控制台通过 `AttachConsole` + `WriteConsoleW`（UTF-16）输出，管道/重定向场景直接写 UTF-8 到标准输出句柄，避免中文 GBK 控制台乱码。
+- CLI（为将来定时/自动化预留）：`--status`、`--apply`、`--sync-port`、`--launch`、`--rollback`、`--help`（支持 `--port`、`--host`、`--lang`、`--out`）；无参数启动 GUI。交互控制台通过 `AttachConsole` + `WriteConsoleW`（UTF-16）输出，管道/重定向场景直接写 UTF-8 到标准输出句柄，避免中文 GBK 控制台乱码。
 
 ## 7. 文件与数据
 

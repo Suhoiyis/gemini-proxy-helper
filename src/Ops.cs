@@ -70,9 +70,9 @@ namespace GeminiProxyHelper
             if (!ProxyCore.IsValidHost(h)) return OpResult.Fail(L.T("MsgInvalidHost"));
             try
             {
-                // Validate and update sys_preferences.json first so a corrupt file never leaves half-applied env vars.
+                // Validate and update sys_preferences.json first so a corrupt file never leaves half-applied state.
                 ConfigOps.ApplyArgo();
-                ConfigOps.ApplyEnv(h, port);
+                bool cleaned = ConfigOps.RemoveEnv();
                 if (saveSettings && settings != null)
                 {
                     settings.Host = h;
@@ -80,7 +80,7 @@ namespace GeminiProxyHelper
                     settings.Save();
                 }
                 string url = ProxyCore.ProxyUrl(h, port);
-                Log.Write("Applied: env -> " + url + ", sys_preferences EnableProxyResolver=true");
+                Log.Write("Applied: sys_preferences EnableProxyResolver=true, target=" + url + (cleaned ? ", removed global proxy env vars" : ", global proxy env already clean"));
                 return OpResult.Good(L.T("MsgApplied"));
             }
             catch (Exception ex)
@@ -97,19 +97,29 @@ namespace GeminiProxyHelper
             catch (Exception ex) { err += ex.Message; }
             try { ConfigOps.RemoveEnv(); }
             catch (Exception ex) { err += " " + ex.Message; }
+            try { ConfigOps.ClearLaunchState(); }
+            catch (Exception ex) { err += " " + ex.Message; }
             if (err.Trim().Length > 0)
             {
                 Log.Write("Rollback failed: " + err);
                 return OpResult.Fail(err.Trim());
             }
-            Log.Write("Rolled back: removed the three env vars and EnableProxyResolver");
+            Log.Write("Rolled back: cleared global proxy env vars, launch state, and EnableProxyResolver");
             return OpResult.Good(L.T("MsgRolledBack"));
         }
 
-        public static OpResult RestartGemini()
+        public static OpResult LaunchGemini(string host, int port, bool injectProxy)
         {
             string exe = FindGeminiExe();
             if (string.IsNullOrEmpty(exe)) return OpResult.Fail(L.T("MsgGeminiNotInstalled"));
+
+            string h = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
+            if (injectProxy)
+            {
+                if (port < 1 || port > 65535) return OpResult.Fail(L.T("MsgInvalidPort"));
+                if (!ProxyCore.IsValidHost(h)) return OpResult.Fail(L.T("MsgInvalidHost"));
+            }
+
             try
             {
                 bool killedAny = false;
@@ -142,17 +152,66 @@ namespace GeminiProxyHelper
                     }
                 }
                 if (killedAny) Thread.Sleep(500);
-                ProcessStartInfo psi = new ProcessStartInfo("explorer.exe", "\"" + exe + "\"");
-                psi.UseShellExecute = true;
-                using (Process started = Process.Start(psi)) { }
-                Log.Write("Restarted Gemini: " + exe);
-                return OpResult.Good(L.T("MsgRestarted"));
+
+                ProcessStartInfo psi = new ProcessStartInfo(exe);
+                psi.UseShellExecute = false;
+                psi.WorkingDirectory = Path.GetDirectoryName(exe);
+                psi.EnvironmentVariables.Remove("HTTP_PROXY");
+                psi.EnvironmentVariables.Remove("HTTPS_PROXY");
+                psi.EnvironmentVariables.Remove("NO_PROXY");
+
+                string url = "";
+                if (injectProxy)
+                {
+                    url = ProxyCore.ProxyUrl(h, port);
+                    psi.EnvironmentVariables["HTTP_PROXY"] = url;
+                    psi.EnvironmentVariables["HTTPS_PROXY"] = url;
+                    psi.EnvironmentVariables["NO_PROXY"] = ProxyCore.NoProxyDefault;
+                }
+
+                int pid = 0;
+                long startTicks = DateTime.UtcNow.Ticks;
+                using (Process started = Process.Start(psi))
+                {
+                    if (started != null)
+                    {
+                        pid = started.Id;
+                        try
+                        {
+                            startTicks = started.StartTime.ToUniversalTime().Ticks;
+                        }
+                        catch { }
+                    }
+                }
+
+                LaunchState st = new LaunchState();
+                st.Pid = pid;
+                st.StartTimeUtcTicks = startTicks;
+                st.Injected = injectProxy;
+                st.ProxyUrl = url;
+                ConfigOps.SaveLaunchState(st);
+
+                if (injectProxy)
+                {
+                    Log.Write("Launched Gemini with process proxy " + url + ": " + exe + " (PID " + pid + ")");
+                    return OpResult.Good(L.F("MsgLaunchedProxy", url));
+                }
+                else
+                {
+                    Log.Write("Launched Gemini without process proxy: " + exe + " (PID " + pid + ")");
+                    return OpResult.Good(L.T("MsgLaunchedDirect"));
+                }
             }
             catch (Exception ex)
             {
-                Log.Write("Restart failed: " + ex);
+                Log.Write("LaunchGemini failed: " + ex);
                 return OpResult.Fail(ex.Message);
             }
+        }
+
+        public static OpResult RestartGemini(string host, int port, bool injectProxy)
+        {
+            return LaunchGemini(host, port, injectProxy);
         }
     }
 }

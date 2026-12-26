@@ -71,7 +71,7 @@ namespace GeminiProxyHelper
             {
                 string raw = args[i] ?? "";
                 string a = raw.ToLowerInvariant();
-                if (a == "--status" || a == "--apply" || a == "--sync-port" || a == "--rollback" || a == "--help" || a == "-h")
+                if (a == "--status" || a == "--apply" || a == "--sync-port" || a == "--rollback" || a == "--launch" || a == "--help" || a == "-h")
                 {
                     if (opts.Command != null)
                     {
@@ -81,6 +81,7 @@ namespace GeminiProxyHelper
                     else if (a == "--apply") opts.Command = "apply";
                     else if (a == "--sync-port") opts.Command = "sync";
                     else if (a == "--rollback") opts.Command = "rollback";
+                    else if (a == "--launch") opts.Command = "launch";
                     else opts.Command = "help";
                 }
                 else if (a == "--port")
@@ -176,6 +177,42 @@ namespace GeminiProxyHelper
             {
                 OpResult res = Ops.Rollback();
                 bool wrote = WriteOutput(res.Message, opts.OutFile);
+                return (wrote && res.Ok) ? 0 : 1;
+            }
+
+            if (opts.Command == "launch")
+            {
+                string host = string.IsNullOrWhiteSpace(opts.Host) ? det.Host : opts.Host;
+                int port = opts.Port.HasValue ? opts.Port.Value : det.Port;
+                bool listening = ProxyCore.IsListening(host, port);
+                bool tunOn = ProxyCore.ReadTunState() == "on";
+                bool injectProxy = listening && !tunOn;
+                StringBuilder sb = new StringBuilder();
+                if (tunOn)
+                {
+                    sb.AppendLine(L.T("CliLaunchDirectTun"));
+                }
+                else if (!listening)
+                {
+                    sb.AppendLine(L.F("CliLaunchDirectNoProxy", port));
+                }
+                else
+                {
+                    try
+                    {
+                        ConfigOps.ApplyArgo();
+                        ConfigOps.RemoveEnv();
+                    }
+                    catch (Exception ex)
+                    {
+                        sb.AppendLine(L.F("MsgApplyFailed", ex.Message));
+                        bool errWrote = WriteOutput(sb.ToString(), opts.OutFile);
+                        return errWrote ? 1 : 1;
+                    }
+                }
+                OpResult res = Ops.LaunchGemini(host, port, injectProxy);
+                sb.AppendLine(res.Message);
+                bool wrote = WriteOutput(sb.ToString(), opts.OutFile);
                 return (wrote && res.Ok) ? 0 : 1;
             }
 
