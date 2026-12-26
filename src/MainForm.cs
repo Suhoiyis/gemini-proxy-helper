@@ -1,6 +1,8 @@
 using System;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -36,7 +38,10 @@ namespace GeminiProxyHelper
         private Font _fontBold;
         private Font _fontTitle;
         private Font _fontSection;
+        private Icon _appIcon;
+        private Bitmap _headerLogo;
 
+        private PictureBox _picLogo;
         private Label _lblTitle;
         private Label _lblSubtitle;
         private Label _banner;
@@ -93,6 +98,8 @@ namespace GeminiProxyHelper
                 if (_fontBold != null) { _fontBold.Dispose(); _fontBold = null; }
                 if (_fontTitle != null) { _fontTitle.Dispose(); _fontTitle = null; }
                 if (_fontSection != null) { _fontSection.Dispose(); _fontSection = null; }
+                if (_appIcon != null) { _appIcon.Dispose(); _appIcon = null; }
+                if (_headerLogo != null) { _headerLogo.Dispose(); _headerLogo = null; }
             }
             base.Dispose(disposing);
         }
@@ -118,6 +125,7 @@ namespace GeminiProxyHelper
             Font = _fontRegular;
             BackColor = Color.White;
             StartPosition = FormStartPosition.CenterScreen;
+            LoadAppBranding();
 
             Rectangle work = Screen.FromControl(this).WorkingArea;
             int minW = Math.Min(S(700), work.Width - S(40));
@@ -155,15 +163,54 @@ namespace GeminiProxyHelper
             Controls.Add(root);
         }
 
+        private void LoadAppBranding()
+        {
+            Assembly asm = Assembly.GetExecutingAssembly();
+            try
+            {
+                using (Stream iconStream = asm.GetManifestResourceStream("GeminiProxyHelper.app.ico"))
+                {
+                    if (iconStream != null)
+                        _appIcon = new Icon(iconStream);
+                }
+            }
+            catch { }
+
+            if (_appIcon == null)
+            {
+                try
+                {
+                    _appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                }
+                catch { }
+            }
+
+            if (_appIcon != null)
+                Icon = _appIcon;
+
+            try
+            {
+                using (Stream pngStream = asm.GetManifestResourceStream("GeminiProxyHelper.logo.png"))
+                {
+                    if (pngStream != null)
+                    {
+                        using (Image tmp = Image.FromStream(pngStream))
+                        {
+                            _headerLogo = new Bitmap(tmp);
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
         private Control BuildHeader()
         {
             TableLayoutPanel p = new TableLayoutPanel();
             p.Dock = DockStyle.Fill;
             p.AutoSize = true;
             p.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            p.ColumnCount = 1;
             p.RowCount = 2;
-            p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             p.RowStyles.Add(new RowStyle(SizeType.Absolute, S(34)));
             p.RowStyles.Add(new RowStyle(SizeType.Absolute, S(40)));
             p.Margin = new Padding(0, 0, 0, S(2));
@@ -183,8 +230,32 @@ namespace GeminiProxyHelper
             _lblSubtitle.ForeColor = Color.DimGray;
             _lblSubtitle.Margin = new Padding(S(2), S(2), 0, S(2));
 
-            p.Controls.Add(_lblTitle, 0, 0);
-            p.Controls.Add(_lblSubtitle, 0, 1);
+            if (_headerLogo != null)
+            {
+                p.ColumnCount = 2;
+                p.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(52)));
+                p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+
+                _picLogo = new PictureBox();
+                _picLogo.Size = new Size(S(42), S(42));
+                _picLogo.SizeMode = PictureBoxSizeMode.Zoom;
+                _picLogo.BackColor = Color.Transparent;
+                _picLogo.Image = _headerLogo;
+                _picLogo.Anchor = AnchorStyles.Left;
+                _picLogo.Margin = new Padding(0, S(2), S(10), S(2));
+
+                p.Controls.Add(_picLogo, 0, 0);
+                p.SetRowSpan(_picLogo, 2);
+                p.Controls.Add(_lblTitle, 1, 0);
+                p.Controls.Add(_lblSubtitle, 1, 1);
+            }
+            else
+            {
+                p.ColumnCount = 1;
+                p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+                p.Controls.Add(_lblTitle, 0, 0);
+                p.Controls.Add(_lblSubtitle, 0, 1);
+            }
             return p;
         }
 

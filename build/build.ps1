@@ -45,6 +45,15 @@ $manifest = Join-Path $PSScriptRoot 'app.manifest'
 if (Test-Path $manifest) {
     $argsList += ('/win32manifest:' + $manifest)
 }
+$icon = Join-Path $PSScriptRoot 'app.ico'
+if (Test-Path $icon) {
+    $argsList += ('/win32icon:' + $icon)
+    $argsList += ('/resource:' + $icon + ',GeminiProxyHelper.app.ico')
+}
+$logoPng = Join-Path (Join-Path $root 'assets') 'logo.png'
+if (Test-Path $logoPng) {
+    $argsList += ('/resource:' + $logoPng + ',GeminiProxyHelper.logo.png')
+}
 $argsList += @($sources)
 
 $rsp = [System.IO.Path]::GetTempFileName()

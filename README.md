@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/logo.png" alt="Gemini Proxy Helper Logo" width="72" height="72" />
+</p>
+
 # Gemini Proxy Helper
 
 **让 Gemini 桌面端（Windows）在关闭 TUN 的情况下，所有组件都经系统 HTTP 代理出站。**
@@ -304,7 +308,7 @@ powershell -ExecutionPolicy Bypass -File build\build.ps1
 powershell -ExecutionPolicy Bypass -File build\test.ps1
 ```
 
-脚本会调用系统自带的 C# 编译器编译 `src\*.cs`，输出 `dist\GeminiProxyHelper.exe` 并打印文件大小与 SHA-256。当前构建产物约 71 KB（`v0.1.0` 发布包约 64 KB）。
+脚本会调用系统自带的 C# 编译器编译 `src\*.cs`，输出 `dist\GeminiProxyHelper.exe` 并打印文件大小与 SHA-256。当前构建产物约 255 KB（含内嵌多尺寸图标与头部 Logo；`v0.1.0` 发布包约 64 KB）。
 
 > 仓库不提交二进制文件（`.gitignore` 已忽略 `dist/`），正式发布时在 [Releases](https://github.com/Suhoiyis/gemini-proxy-helper/releases) 中附上 EXE 与对应 SHA-256。
 
@@ -328,9 +332,13 @@ gemini-proxy-helper/
 │  └─ AssemblyInfo.cs       程序集信息
 ├─ tests/
 │  └─ Tests.cs              零依赖单元测试套件
+├─ assets/
+│  ├─ logo.svg              应用图标矢量源文件（透明底）
+│  └─ logo.png              256×256 透明图标（用于窗口头部与 README）
 ├─ build/
 │  ├─ build.ps1             一键构建脚本
 │  ├─ test.ps1              单元测试编译运行脚本（/warn:4 /warnaserror）
+│  ├─ app.ico               多尺寸透明 Windows 图标（16–256px）
 │  └─ app.manifest          DPI 感知与执行级别清单（asInvoker）
 ├─ docs/
 │  └─ DESIGN.md             设计说明：状态判定规则、操作语义、验证记录
