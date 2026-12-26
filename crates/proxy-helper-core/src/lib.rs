@@ -2,3 +2,7 @@
 //!
 //! Zero GUI / Tauri dependencies; shared by both the pure GUI shell (`src-tauri`)
 //! and the pure console CLI companion (`crates/proxy-helper-cli`).
+
+pub mod models;
+pub mod profile;
+pub mod proxy;
