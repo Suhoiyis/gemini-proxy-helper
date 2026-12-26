@@ -159,7 +159,10 @@ pub fn proxy_urls_equivalent(a: &str, b: &str) -> bool {
 
 pub fn normalize_chromium_proxy_url(url: &str) -> String {
     let trimmed = url.trim();
-    if trimmed.len() >= 10 && trimmed[..10].eq_ignore_ascii_case("socks5h://") {
+    if trimmed
+        .get(..10)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("socks5h://"))
+    {
         format!("socks5://{}", &trimmed[10..])
     } else {
         trimmed.to_string()
@@ -378,7 +381,7 @@ pub fn detect_port_from_inputs(
         return PortDetection {
             host: sys_proxy.host.clone(),
             port: sys_proxy.port,
-            source: "sysproxy".to_string(),
+            source: "system".to_string(),
         };
     }
 
@@ -548,6 +551,11 @@ mod tests {
             normalize_chromium_proxy_url("http://127.0.0.1:7897"),
             "http://127.0.0.1:7897"
         );
+        // Multi-byte UTF-8 input must never panic on byte-index slicing
+        assert_eq!(
+            normalize_chromium_proxy_url("中文中文代理:7897"),
+            "中文中文代理:7897"
+        );
     }
 
     #[test]
@@ -597,7 +605,7 @@ mod tests {
 
         // 1. system proxy wins
         let d1 = detect_port_from_inputs(&settings, true, &sys_on, Some(&dir));
-        assert_eq!(d1.source, "sysproxy");
+        assert_eq!(d1.source, "system");
         assert_eq!(d1.port, 7898);
 
         // 2. clash mixed-port wins when sys proxy off
