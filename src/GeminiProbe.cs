@@ -23,6 +23,20 @@ namespace GeminiProxyHelper
         }
     }
 
+    public struct UdpEndpointInfo
+    {
+        public int Pid;
+        public IPAddress LocalAddress;
+        public int LocalPort;
+
+        public UdpEndpointInfo(int pid, IPAddress localAddress, int localPort)
+        {
+            Pid = pid;
+            LocalAddress = localAddress;
+            LocalPort = localPort;
+        }
+    }
+
     public static class GeminiProbeRunner
     {
         public const uint TcpStateSynSent = 3;
@@ -38,12 +52,22 @@ namespace GeminiProxyHelper
         private const int AF_INET = 2;
         private const int AF_INET6 = 23;
         private const int TCP_TABLE_OWNER_PID_ALL = 5;
+        private const int UDP_TABLE_OWNER_PID = 1;
         private const uint ERROR_INSUFFICIENT_BUFFER = 122;
         private const uint ERROR_NOT_SUPPORTED = 50;
 
         [DllImport("iphlpapi.dll", SetLastError = true)]
         private static extern uint GetExtendedTcpTable(
             IntPtr pTcpTable,
+            ref int pdwSize,
+            bool bOrder,
+            int ulAf,
+            int tableClass,
+            uint reserved);
+
+        [DllImport("iphlpapi.dll", SetLastError = true)]
+        private static extern uint GetExtendedUdpTable(
+            IntPtr pUdpTable,
             ref int pdwSize,
             bool bOrder,
             int ulAf,
@@ -73,6 +97,24 @@ namespace GeminiProxyHelper
             public uint remoteScopeId;
             public uint remotePort;
             public uint state;
+            public uint owningPid;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MIB_UDPROW_OWNER_PID
+        {
+            public uint localAddr;
+            public uint localPort;
+            public uint owningPid;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MIB_UDP6ROW_OWNER_PID
+        {
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
+            public byte[] localAddr;
+            public uint localScopeId;
+            public uint localPort;
             public uint owningPid;
         }
 
@@ -193,6 +235,131 @@ namespace GeminiProxyHelper
             {
                 Log.Write("TryQueryTcpConnections failed: " + ex.Message);
                 return false;
+            }
+        }
+
+        private static bool TryQueryUdpTable(int af, List<UdpEndpointInfo> results, out uint errorCode)
+        {
+            errorCode = 0;
+            int buffSize = 0;
+            uint ret = GetExtendedUdpTable(IntPtr.Zero, ref buffSize, false, af, UDP_TABLE_OWNER_PID, 0);
+            if (ret != 0 && ret != ERROR_INSUFFICIENT_BUFFER)
+            {
+                errorCode = ret;
+                return false;
+            }
+            if (buffSize <= 0)
+            {
+                return true;
+            }
+
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                int allocSize = buffSize + 1024;
+                IntPtr buffer = Marshal.AllocHGlobal(allocSize);
+                try
+                {
+                    buffSize = allocSize;
+                    ret = GetExtendedUdpTable(buffer, ref buffSize, false, af, UDP_TABLE_OWNER_PID, 0);
+                    if (ret == ERROR_INSUFFICIENT_BUFFER)
+                    {
+                        continue;
+                    }
+                    if (ret != 0)
+                    {
+                        errorCode = ret;
+                        return false;
+                    }
+
+                    int numEntries = Marshal.ReadInt32(buffer);
+                    IntPtr rowPtr = IntPtr.Add(buffer, sizeof(int));
+                    if (af == AF_INET)
+                    {
+                        int rowSize = Marshal.SizeOf(typeof(MIB_UDPROW_OWNER_PID));
+                        for (int i = 0; i < numEntries; i++)
+                        {
+                            MIB_UDPROW_OWNER_PID row = (MIB_UDPROW_OWNER_PID)Marshal.PtrToStructure(rowPtr, typeof(MIB_UDPROW_OWNER_PID));
+                            IPAddress addr = new IPAddress(BitConverter.GetBytes(row.localAddr));
+                            results.Add(new UdpEndpointInfo(
+                                unchecked((int)row.owningPid),
+                                addr,
+                                NetworkToHostPort(row.localPort)));
+                            rowPtr = IntPtr.Add(rowPtr, rowSize);
+                        }
+                    }
+                    else
+                    {
+                        int rowSize = Marshal.SizeOf(typeof(MIB_UDP6ROW_OWNER_PID));
+                        for (int i = 0; i < numEntries; i++)
+                        {
+                            MIB_UDP6ROW_OWNER_PID row = (MIB_UDP6ROW_OWNER_PID)Marshal.PtrToStructure(rowPtr, typeof(MIB_UDP6ROW_OWNER_PID));
+                            IPAddress addr = NormalizeAddress(new IPAddress(row.localAddr));
+                            results.Add(new UdpEndpointInfo(
+                                unchecked((int)row.owningPid),
+                                addr,
+                                NetworkToHostPort(row.localPort)));
+                            rowPtr = IntPtr.Add(rowPtr, rowSize);
+                        }
+                    }
+                    return true;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+
+            errorCode = ERROR_INSUFFICIENT_BUFFER;
+            return false;
+        }
+
+        public static bool TryQueryUdpEndpoints(out List<UdpEndpointInfo> endpoints)
+        {
+            endpoints = new List<UdpEndpointInfo>();
+            try
+            {
+                uint err4;
+                if (!TryQueryUdpTable(AF_INET, endpoints, out err4))
+                {
+                    Log.Write("GetExtendedUdpTable(AF_INET) failed: " + err4);
+                    return false;
+                }
+
+                uint err6;
+                if (!TryQueryUdpTable(AF_INET6, endpoints, out err6))
+                {
+                    if (err6 != ERROR_NOT_SUPPORTED)
+                    {
+                        Log.Write("GetExtendedUdpTable(AF_INET6) failed: " + err6);
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("TryQueryUdpEndpoints failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        public static void AnalyzeUdpEndpoints(
+            IEnumerable<UdpEndpointInfo> endpoints,
+            HashSet<int> geminiPids,
+            GeminiProbe probe)
+        {
+            if (endpoints == null || geminiPids == null || probe == null) return;
+            foreach (UdpEndpointInfo e in endpoints)
+            {
+                if (!geminiPids.Contains(e.Pid)) continue;
+                if (e.LocalPort <= 0) continue;
+                IPAddress addr = NormalizeAddress(e.LocalAddress);
+                if (addr == null) continue;
+                if (!IPAddress.IsLoopback(addr))
+                {
+                    probe.NonLoopbackUdpCount++;
+                }
             }
         }
 
@@ -333,6 +500,17 @@ namespace GeminiProxyHelper
             else
             {
                 probe.NetstatOk = false;
+            }
+
+            List<UdpEndpointInfo> udpEndpoints;
+            if (TryQueryUdpEndpoints(out udpEndpoints))
+            {
+                AnalyzeUdpEndpoints(udpEndpoints, geminiPids, probe);
+                probe.UdpTableOk = true;
+            }
+            else
+            {
+                probe.UdpTableOk = false;
             }
             return probe;
         }

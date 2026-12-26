@@ -20,10 +20,16 @@ namespace GeminiProxyHelper
         private string _source = "default";
         private bool _suppressPortChange;
         private bool _suppressLangChange;
+        private bool _suppressAutoRefreshChange;
         private bool _busy;
+        private bool _refreshInFlight;
+        private bool _dialogOpen;
+        private int _refreshGeneration;
+        private DateTime? _lastUpdatedAt;
         private bool _geminiRunning;
         private float _dpiScale = 1.0f;
 
+        private System.Windows.Forms.Timer _autoRefreshTimer;
         private Font _fontRegular;
         private Font _fontBold;
         private Font _fontTitle;
@@ -33,6 +39,8 @@ namespace GeminiProxyHelper
         private Label _lblSubtitle;
         private Label _banner;
         private Label _secStatus;
+        private Label _lblAutoRefresh;
+        private ComboBox _cboAutoRefresh;
         private TableLayoutPanel _grid;
         private GridRow[] _gridRows;
         private Label _lblPort;
@@ -67,6 +75,12 @@ namespace GeminiProxyHelper
         {
             if (disposing)
             {
+                if (_autoRefreshTimer != null)
+                {
+                    _autoRefreshTimer.Stop();
+                    _autoRefreshTimer.Dispose();
+                    _autoRefreshTimer = null;
+                }
                 if (_fontRegular != null) { _fontRegular.Dispose(); _fontRegular = null; }
                 if (_fontBold != null) { _fontBold.Dispose(); _fontBold = null; }
                 if (_fontTitle != null) { _fontTitle.Dispose(); _fontTitle = null; }
@@ -88,6 +102,9 @@ namespace GeminiProxyHelper
             _fontBold = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
             _fontTitle = new Font("Microsoft YaHei UI", 15F, FontStyle.Bold);
             _fontSection = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold);
+
+            _autoRefreshTimer = new System.Windows.Forms.Timer();
+            _autoRefreshTimer.Tick += OnAutoRefreshTick;
 
             Text = L.T("Title");
             Font = _fontRegular;
@@ -170,11 +187,40 @@ namespace GeminiProxyHelper
 
         private Control BuildStatusHeader()
         {
+            TableLayoutPanel header = new TableLayoutPanel();
+            header.Dock = DockStyle.Fill;
+            header.AutoSize = true;
+            header.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            header.ColumnCount = 3;
+            header.RowCount = 1;
+            header.Margin = new Padding(0, S(6), 0, S(4));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
             _secStatus = new Label();
             _secStatus.AutoSize = true;
             _secStatus.Font = _fontSection;
-            _secStatus.Margin = new Padding(0, S(6), 0, S(4));
-            return _secStatus;
+            _secStatus.Anchor = AnchorStyles.Left;
+            _secStatus.Margin = new Padding(0, S(2), S(8), S(2));
+
+            _lblAutoRefresh = new Label();
+            _lblAutoRefresh.AutoSize = true;
+            _lblAutoRefresh.ForeColor = Color.Gray;
+            _lblAutoRefresh.Anchor = AnchorStyles.Right;
+            _lblAutoRefresh.Margin = new Padding(0, S(3), S(6), S(2));
+
+            _cboAutoRefresh = new ComboBox();
+            _cboAutoRefresh.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cboAutoRefresh.Width = S(104);
+            _cboAutoRefresh.Anchor = AnchorStyles.Right;
+            _cboAutoRefresh.Margin = new Padding(0, 0, 0, 0);
+            _cboAutoRefresh.SelectedIndexChanged += OnAutoRefreshChanged;
+
+            header.Controls.Add(_secStatus, 0, 0);
+            header.Controls.Add(_lblAutoRefresh, 1, 0);
+            header.Controls.Add(_cboAutoRefresh, 2, 0);
+            return header;
         }
 
         private Control BuildStatusGrid()
@@ -189,7 +235,7 @@ namespace GeminiProxyHelper
             _grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             _grid.Margin = new Padding(0, 0, 0, S(4));
 
-            int initialRows = 7;
+            int initialRows = 8;
             _grid.RowCount = initialRows;
             _gridRows = new GridRow[initialRows];
             for (int i = 0; i < initialRows; i++)
@@ -365,7 +411,108 @@ namespace GeminiProxyHelper
 
         private void OnFormShown(object sender, EventArgs e)
         {
+            ConfigureAutoRefreshTimer();
             DetectAndRefreshAsync(false);
+        }
+
+        private static int AutoRefreshIndex(int seconds)
+        {
+            for (int i = 0; i < Settings.AutoRefreshOptions.Length; i++)
+            {
+                if (Settings.AutoRefreshOptions[i] == seconds) return i;
+            }
+            return 2; // 30s default
+        }
+
+        private void ConfigureAutoRefreshTimer()
+        {
+            if (_autoRefreshTimer == null) return;
+            _autoRefreshTimer.Stop();
+            int sec = Settings.NormalizeAutoRefreshSeconds(_settings.AutoRefreshSeconds);
+            if (sec > 0)
+            {
+                _autoRefreshTimer.Interval = sec * 1000;
+                _autoRefreshTimer.Start();
+            }
+        }
+
+        private void UpdateStatusHeaderText()
+        {
+            if (_lastUpdatedAt.HasValue)
+                _secStatus.Text = L.T("SecStatus") + " · " + L.F("UpdatedAt", _lastUpdatedAt.Value.ToString("HH:mm:ss"));
+            else
+                _secStatus.Text = L.T("SecStatus");
+        }
+
+        private DialogResult ShowMessageBox(string text, MessageBoxButtons buttons, MessageBoxIcon icon)
+        {
+            _dialogOpen = true;
+            try
+            {
+                return MessageBox.Show(this, text, L.T("Title"), buttons, icon);
+            }
+            finally
+            {
+                _dialogOpen = false;
+            }
+        }
+
+        private void OnAutoRefreshChanged(object sender, EventArgs e)
+        {
+            if (_suppressAutoRefreshChange) return;
+            int idx = _cboAutoRefresh.SelectedIndex;
+            if (idx < 0 || idx >= Settings.AutoRefreshOptions.Length) return;
+            _settings.AutoRefreshSeconds = Settings.AutoRefreshOptions[idx];
+            _settings.Save();
+            ConfigureAutoRefreshTimer();
+            AppendLog(L.F("LogAutoRefresh", Convert.ToString(_cboAutoRefresh.SelectedItem)));
+        }
+
+        private void OnAutoRefreshTick(object sender, EventArgs e)
+        {
+            if (_busy || _refreshInFlight || _dialogOpen || IsDisposed) return;
+            RefreshStatusSilentAsync();
+        }
+
+        private void RefreshStatusSilentAsync()
+        {
+            int port;
+            if (!TryParsePort(out port)) return;
+            string host = _host;
+            int gen = ++_refreshGeneration;
+            _refreshInFlight = true;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                StatusReport report = null;
+                try
+                {
+                    report = StatusCollector.Collect(host, port);
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("Auto-refresh failed: " + ex);
+                }
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    try
+                    {
+                        BeginInvoke(new Action(delegate
+                        {
+                            _refreshInFlight = false;
+                            if (IsDisposed || _busy || gen != _refreshGeneration) return;
+                            RenderReport(report, false);
+                        }));
+                    }
+                    catch
+                    {
+                        _refreshInFlight = false;
+                    }
+                }
+                else
+                {
+                    _refreshInFlight = false;
+                }
+            });
         }
 
         private void SetBusy(bool busy)
@@ -378,12 +525,14 @@ namespace GeminiProxyHelper
             _btnRestart.Enabled = !busy;
             _txtPort.Enabled = !busy;
             _cboLang.Enabled = !busy;
+            _cboAutoRefresh.Enabled = !busy;
             Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
         }
 
         private void RunBackground(Action work, Action onUiDone)
         {
             if (_busy) return;
+            _refreshGeneration++;
             SetBusy(true);
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -417,10 +566,18 @@ namespace GeminiProxyHelper
         private void ApplyLanguage()
         {
             _suppressLangChange = true;
+            _suppressAutoRefreshChange = true;
             Text = L.T("Title");
             _lblTitle.Text = Text;
             _lblSubtitle.Text = L.T("Subtitle");
-            _secStatus.Text = L.T("SecStatus");
+            UpdateStatusHeaderText();
+            _lblAutoRefresh.Text = L.T("AutoRefreshLabel");
+            _cboAutoRefresh.Items.Clear();
+            _cboAutoRefresh.Items.Add(L.T("AutoRefreshOff"));
+            _cboAutoRefresh.Items.Add(L.T("AutoRefresh15s"));
+            _cboAutoRefresh.Items.Add(L.T("AutoRefresh30s"));
+            _cboAutoRefresh.Items.Add(L.T("AutoRefresh60s"));
+            _cboAutoRefresh.SelectedIndex = AutoRefreshIndex(_settings.AutoRefreshSeconds);
             _lblPort.Text = L.T("PortLabel");
             _btnDetect.Text = L.T("Detect");
             _btnApply.Text = L.T("Apply");
@@ -430,6 +587,7 @@ namespace GeminiProxyHelper
             _lblFooter.Text = L.T("Footer");
             _lblLang.Text = L.T("LangLabel");
             _cboLang.SelectedIndex = L.Zh ? 0 : 1;
+            _suppressAutoRefreshChange = false;
             _suppressLangChange = false;
             UpdateSourceLabel();
             UpdateRestartButton();
@@ -501,11 +659,19 @@ namespace GeminiProxyHelper
         private void RenderReport(StatusReport r, bool log)
         {
             if (r == null) return;
+            _lastUpdatedAt = DateTime.Now;
+            UpdateStatusHeaderText();
             _geminiRunning = r.Gemini != null && r.Gemini.Running;
 
             if (r.TunOn)
             {
                 _banner.Text = L.T("BannerTun");
+                _banner.BackColor = Color.FromArgb(254, 247, 224);
+                _banner.ForeColor = Color.FromArgb(138, 83, 0);
+            }
+            else if (r.Ready && r.UdpWarning)
+            {
+                _banner.Text = L.F("BannerReadyUdpWarn", r.TargetUrl, r.Gemini.NonLoopbackUdpCount);
                 _banner.BackColor = Color.FromArgb(254, 247, 224);
                 _banner.ForeColor = Color.FromArgb(138, 83, 0);
             }
@@ -549,6 +715,7 @@ namespace GeminiProxyHelper
             if (log)
             {
                 if (r.TunOn) AppendLog(L.T("LogTunOn"));
+                else if (r.Ready && r.UdpWarning) AppendLog(L.F("LogReadyUdpWarn", r.TargetUrl, r.Gemini.NonLoopbackUdpCount));
                 else if (r.Ready) AppendLog(L.F("LogReady", r.TargetUrl));
                 else AppendLog(L.F("LogNotReady", r.NotReadyCount));
             }
@@ -642,7 +809,7 @@ namespace GeminiProxyHelper
             int port;
             if (!TryParsePort(out port))
             {
-                MessageBox.Show(this, L.T("MsgInvalidPort"), L.T("Title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ShowMessageBox(L.T("MsgInvalidPort"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             string host = _host;
@@ -654,7 +821,7 @@ namespace GeminiProxyHelper
             {
                 if (!listening)
                 {
-                    DialogResult a = MessageBox.Show(this, L.F("ConfirmNotListening", port), L.T("Title"), MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    DialogResult a = ShowMessageBox(L.F("ConfirmNotListening", port), MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                     if (a != DialogResult.Yes) return;
                 }
 
@@ -671,7 +838,7 @@ namespace GeminiProxyHelper
                         string msg = res == null ? "unknown error" : res.Message;
                         string errLine = L.F("MsgApplyFailed", msg);
                         AppendLog(errLine);
-                        MessageBox.Show(this, errLine, L.T("Title"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        ShowMessageBox(errLine, MessageBoxButtons.OK, MessageBoxIcon.Error);
                         RenderReport(report, false);
                         return;
                     }
@@ -680,7 +847,7 @@ namespace GeminiProxyHelper
                     RenderReport(report, !running);
                     if (running)
                     {
-                        DialogResult rs = MessageBox.Show(this, L.T("MsgAskRestartApply"), L.T("Title"), MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                        DialogResult rs = ShowMessageBox(L.T("MsgAskRestartApply"), MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                         if (rs == DialogResult.Yes) DoRestartAsync();
                     }
                 });
@@ -689,7 +856,7 @@ namespace GeminiProxyHelper
 
         private void OnRollbackClick(object sender, EventArgs e)
         {
-            DialogResult c = MessageBox.Show(this, L.T("ConfirmRollback"), L.T("Title"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            DialogResult c = ShowMessageBox(L.T("ConfirmRollback"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
             if (c != DialogResult.Yes) return;
 
             int port;
@@ -708,7 +875,7 @@ namespace GeminiProxyHelper
                     string msg = res == null ? "unknown error" : res.Message;
                     string errLine = L.F("MsgRollbackFailed", msg);
                     AppendLog(errLine);
-                    MessageBox.Show(this, errLine, L.T("Title"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    ShowMessageBox(errLine, MessageBoxButtons.OK, MessageBoxIcon.Error);
                     RenderReport(report, false);
                     return;
                 }
@@ -717,7 +884,7 @@ namespace GeminiProxyHelper
                 RenderReport(report, !running);
                 if (running)
                 {
-                    DialogResult rs = MessageBox.Show(this, L.T("MsgAskRestartRollback"), L.T("Title"), MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    DialogResult rs = ShowMessageBox(L.T("MsgAskRestartRollback"), MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                     if (rs == DialogResult.Yes) DoRestartAsync();
                 }
             });
@@ -727,7 +894,7 @@ namespace GeminiProxyHelper
         {
             if (_geminiRunning)
             {
-                DialogResult c = MessageBox.Show(this, L.T("ConfirmRestart"), L.T("Title"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                DialogResult c = ShowMessageBox(L.T("ConfirmRestart"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (c != DialogResult.Yes) return;
             }
             DoRestartAsync();
@@ -761,7 +928,7 @@ namespace GeminiProxyHelper
                     string msg = res == null ? "unknown error" : res.Message;
                     string errLine = L.F("MsgRestartFailed", msg);
                     AppendLog(errLine);
-                    MessageBox.Show(this, errLine, L.T("Title"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    ShowMessageBox(errLine, MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
                 AppendLog(res.Message);

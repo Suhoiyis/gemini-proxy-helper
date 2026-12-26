@@ -154,6 +154,7 @@ namespace GeminiProxyHelper
                 foreach (CheckItem item in r.Items)
                     sb.AppendLine(Tag(item.Level) + " " + item.Name + ": " + item.Detail);
                 if (r.TunOn) sb.AppendLine(L.T("CliOverallTun"));
+                else if (r.Ready && r.UdpWarning) sb.AppendLine(L.T("CliOverallReadyUdpWarn"));
                 else sb.AppendLine(L.T(r.Ready ? "CliOverallReady" : "CliOverallNotReady"));
                 bool wrote = WriteOutput(sb.ToString(), opts.OutFile);
                 return (wrote && r.Ready) ? 0 : 1;

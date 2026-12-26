@@ -203,6 +203,36 @@ namespace GeminiProxyHelper
             r.Items.Add(connItem);
             if (connItem.Level == CheckLevel.Fail) attention++;
 
+            CheckItem udpItem = new CheckItem();
+            udpItem.Name = L.T("CheckUdp");
+            if (!r.Gemini.Running)
+            {
+                udpItem.Level = CheckLevel.Info;
+                udpItem.Detail = L.T("DetailUdpIdle");
+            }
+            else if (!r.Gemini.UdpTableOk)
+            {
+                udpItem.Level = CheckLevel.Warn;
+                udpItem.Detail = L.T("DetailUdpUnknown");
+            }
+            else if (r.Gemini.NonLoopbackUdpCount == 0)
+            {
+                udpItem.Level = CheckLevel.Ok;
+                udpItem.Detail = L.T("DetailUdpOk");
+            }
+            else if (r.TunOn)
+            {
+                udpItem.Level = CheckLevel.Info;
+                udpItem.Detail = L.F("DetailUdpTun", r.Gemini.NonLoopbackUdpCount);
+            }
+            else
+            {
+                udpItem.Level = CheckLevel.Warn;
+                udpItem.Detail = L.F("DetailUdpWarn", r.Gemini.NonLoopbackUdpCount);
+                r.UdpWarning = true;
+            }
+            r.Items.Add(udpItem);
+
             r.NotReadyCount = attention;
             bool gemOk = !r.Gemini.Running || (r.Gemini.NetstatOk && r.Gemini.PublicEstablished == 0);
             r.Ready = sysMatch && r.Listening && !r.TunOn

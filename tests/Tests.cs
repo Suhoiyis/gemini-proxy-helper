@@ -28,6 +28,8 @@ namespace GeminiProxyHelper.Tests
             Run("Settings.Load/Save LoadedFromFile", TestSettingsRoundTrip);
             Run("GeminiProbeRunner.AnalyzeConnections", TestAnalyzeConnections);
             Run("GeminiProbeRunner.TryQueryTcpConnections smoke", TestQueryTcpSmoke);
+            Run("GeminiProbeRunner.AnalyzeUdpEndpoints", TestAnalyzeUdpEndpoints);
+            Run("GeminiProbeRunner.TryQueryUdpEndpoints smoke", TestQueryUdpSmoke);
             Run("StatusCollector.BuildReport matrix", TestStatusCollectorMatrix);
             Run("Cli.ParseArgs validation", TestCliParseArgs);
 
@@ -327,22 +329,44 @@ namespace GeminiProxyHelper.Tests
 
         private static void TestSettingsRoundTrip()
         {
+            AssertEqual(0, Settings.NormalizeAutoRefreshSeconds(0), "normalize 0");
+            AssertEqual(15, Settings.NormalizeAutoRefreshSeconds(15), "normalize 15");
+            AssertEqual(30, Settings.NormalizeAutoRefreshSeconds(30), "normalize 30");
+            AssertEqual(60, Settings.NormalizeAutoRefreshSeconds(60), "normalize 60");
+            AssertEqual(30, Settings.NormalizeAutoRefreshSeconds(-5), "normalize negative -> 30");
+            AssertEqual(30, Settings.NormalizeAutoRefreshSeconds(45), "normalize invalid -> 30");
+            AssertEqual(30, Settings.NormalizeAutoRefreshSeconds(999), "normalize huge -> 30");
+
             string dir = CreateTempDir();
             string path = Path.Combine(dir, "settings.json");
             try
             {
                 Settings missing = Settings.Load(path);
                 AssertFalse(missing.LoadedFromFile, "missing file LoadedFromFile=false");
+                AssertEqual(30, missing.AutoRefreshSeconds, "default auto-refresh 30s");
+
+                // Legacy settings.json without AutoRefreshSeconds defaults to 30
+                File.WriteAllText(path, "{\"Host\":\"127.0.0.1\",\"Port\":7897,\"Language\":\"auto\"}", new UTF8Encoding(false));
+                Settings legacy = Settings.Load(path);
+                AssertTrue(legacy.LoadedFromFile, "legacy file LoadedFromFile=true");
+                AssertEqual(30, legacy.AutoRefreshSeconds, "legacy auto-refresh defaults to 30s");
 
                 missing.Host = "127.0.0.1";
                 missing.Port = 7999;
                 missing.Language = "en";
+                missing.AutoRefreshSeconds = 0;
                 missing.Save(path);
 
-                Settings loaded = Settings.Load(path);
-                AssertTrue(loaded.LoadedFromFile, "saved file LoadedFromFile=true");
-                AssertEqual(7999, loaded.Port, "roundtrip port");
-                AssertEqual("en", loaded.Language, "roundtrip lang");
+                Settings loadedOff = Settings.Load(path);
+                AssertTrue(loadedOff.LoadedFromFile, "saved file LoadedFromFile=true");
+                AssertEqual(7999, loadedOff.Port, "roundtrip port");
+                AssertEqual("en", loadedOff.Language, "roundtrip lang");
+                AssertEqual(0, loadedOff.AutoRefreshSeconds, "roundtrip auto-refresh 0");
+
+                loadedOff.AutoRefreshSeconds = 60;
+                loadedOff.Save(path);
+                Settings loaded60 = Settings.Load(path);
+                AssertEqual(60, loaded60.AutoRefreshSeconds, "roundtrip auto-refresh 60");
             }
             finally { SafeDeleteDir(dir); }
         }
@@ -394,6 +418,35 @@ namespace GeminiProxyHelper.Tests
             AssertTrue(conns != null, "connections list non-null");
         }
 
+        private static void TestAnalyzeUdpEndpoints()
+        {
+            HashSet<int> geminiPids = new HashSet<int>();
+            geminiPids.Add(100);
+            geminiPids.Add(200);
+
+            List<UdpEndpointInfo> endpoints = new List<UdpEndpointInfo>();
+            endpoints.Add(new UdpEndpointInfo(100, IPAddress.Loopback, 5000));             // loopback v4 ignored
+            endpoints.Add(new UdpEndpointInfo(100, IPAddress.IPv6Loopback, 5001));         // loopback v6 ignored
+            endpoints.Add(new UdpEndpointInfo(100, IPAddress.Parse("::ffff:127.0.0.1"), 5002)); // v4-mapped loopback ignored
+            endpoints.Add(new UdpEndpointInfo(100, IPAddress.Any, 0));                     // port 0 ignored
+            endpoints.Add(new UdpEndpointInfo(999, IPAddress.Any, 5003));                  // non-Gemini PID ignored
+            endpoints.Add(new UdpEndpointInfo(100, IPAddress.Any, 5004));                  // wildcard v4 counted
+            endpoints.Add(new UdpEndpointInfo(200, IPAddress.IPv6Any, 5005));              // wildcard v6 counted
+            endpoints.Add(new UdpEndpointInfo(200, IPAddress.Parse("192.168.1.5"), 5006)); // LAN interface counted
+
+            GeminiProbe probe = new GeminiProbe();
+            GeminiProbeRunner.AnalyzeUdpEndpoints(endpoints, geminiPids, probe);
+            AssertEqual(3, probe.NonLoopbackUdpCount, "counts wildcard v4/v6 and LAN UDP sockets");
+        }
+
+        private static void TestQueryUdpSmoke()
+        {
+            List<UdpEndpointInfo> endpoints;
+            bool ok = GeminiProbeRunner.TryQueryUdpEndpoints(out endpoints);
+            AssertTrue(ok, "TryQueryUdpEndpoints succeeds on Windows");
+            AssertTrue(endpoints != null, "udp endpoints list non-null");
+        }
+
         private static void TestStatusCollectorMatrix()
         {
             SystemProxyInfo sysOk = new SystemProxyInfo();
@@ -414,12 +467,51 @@ namespace GeminiProxyHelper.Tests
             gemOk.NetstatOk = true;
             gemOk.ConnectorEstablished = 1;
             gemOk.PublicEstablished = 0;
+            gemOk.UdpTableOk = true;
+            gemOk.NonLoopbackUdpCount = 0;
 
             StatusReport ready = StatusCollector.BuildReport(
                 "127.0.0.1", 7897, sysOk, true, "off", argoOk,
                 "http://127.0.0.1:7897", "http://127.0.0.1:7897", "localhost,127.0.0.1,::1", gemOk);
             AssertTrue(ready.Ready, "all green is ready");
+            AssertFalse(ready.UdpWarning, "0 udp has no warning");
             AssertEqual(0, ready.NotReadyCount, "ready attention count is 0");
+            AssertEqual(8, ready.Items.Count, "report has 8 check items");
+            AssertEqual(CheckLevel.Ok, ready.Items[7].Level, "0 udp item is Ok");
+
+            // Non-loopback UDP while TUN off raises advisory UdpWarning without breaking TCP Ready
+            GeminiProbe gemUdp = new GeminiProbe();
+            gemUdp.Running = true;
+            gemUdp.ProcessCount = 4;
+            gemUdp.NetstatOk = true;
+            gemUdp.ConnectorEstablished = 1;
+            gemUdp.PublicEstablished = 0;
+            gemUdp.UdpTableOk = true;
+            gemUdp.NonLoopbackUdpCount = 2;
+            StatusReport udpWarn = StatusCollector.BuildReport(
+                "127.0.0.1", 7897, sysOk, true, "off", argoOk,
+                "http://127.0.0.1:7897", "http://127.0.0.1:7897", "localhost,127.0.0.1,::1", gemUdp);
+            AssertTrue(udpWarn.Ready && udpWarn.UdpWarning, "udp activity raises UdpWarning while TCP stays Ready");
+            AssertEqual(CheckLevel.Warn, udpWarn.Items[7].Level, "udp warn item level");
+
+            // Non-loopback UDP while TUN on is Info (handled by TUN)
+            StatusReport udpTun = StatusCollector.BuildReport(
+                "127.0.0.1", 7897, sysOk, true, "on", argoOk,
+                "http://127.0.0.1:7897", "http://127.0.0.1:7897", "localhost,127.0.0.1,::1", gemUdp);
+            AssertFalse(udpTun.UdpWarning, "udp under TUN does not raise advisory warning");
+            AssertEqual(CheckLevel.Info, udpTun.Items[7].Level, "udp under TUN is Info");
+
+            // UDP table failure shows Warn without breaking TCP Ready
+            GeminiProbe gemUdpFail = new GeminiProbe();
+            gemUdpFail.Running = true;
+            gemUdpFail.ProcessCount = 4;
+            gemUdpFail.NetstatOk = true;
+            gemUdpFail.UdpTableOk = false;
+            StatusReport udpFail = StatusCollector.BuildReport(
+                "127.0.0.1", 7897, sysOk, true, "off", argoOk,
+                "http://127.0.0.1:7897", "http://127.0.0.1:7897", "localhost,127.0.0.1,::1", gemUdpFail);
+            AssertEqual(CheckLevel.Warn, udpFail.Items[7].Level, "udp table failure is Warn");
+            AssertFalse(udpFail.UdpWarning, "udp table failure does not falsely claim UDP sockets detected");
 
             // System proxy port mismatch must NOT be ready
             StatusReport mismatch = StatusCollector.BuildReport(

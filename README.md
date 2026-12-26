@@ -82,7 +82,7 @@ flowchart LR
 
 ## 功能特性
 
-- **一眼看清现状**：一次性检查端口监听、系统代理、TUN 状态（识别 Clash Verge）、原生 Argo 开关、用户环境变量、Gemini 进程与 Connector 出站情况；全部正常时顶部横幅显示绿色结论。
+- **一眼看清现状**：一次性检查端口监听、系统代理、TUN 状态（识别 Clash Verge）、原生 Argo 开关、用户环境变量、Gemini 进程、Connector 出站与 UDP / WebRTC 活动；窗口打开期间支持定时自动刷新（默认每 30 秒，可切换关闭 / 15 秒 / 30 秒 / 1 分钟）。
 - **一键应用 / 修复**：写入用户级 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`，并把 `EnableProxyResolver` 合并进 `sys_preferences.json`（保留其它键，写前自动备份）。
 - **端口自动跟进**：Clash 换端口后，打开工具即可看到“用户环境变量未同步”，点「自动识别」或手动填端口后再应用即可。
 - **一键回滚**：删除本工具写入的三个用户级环境变量与 `EnableProxyResolver` 键（保留其它键，写前自动备份）。
@@ -99,7 +99,7 @@ flowchart LR
 | 运行时 | .NET Framework 4.x（Windows 10/11 已自带，无需安装） |
 | 权限 | 普通用户即可，**无需管理员** |
 | 代理软件 | 任意能开启“系统代理”的客户端（优先适配 Clash Verge / Mihomo） |
-| Gemini | 已验证于 Gemini 桌面端 1.29.2；其它版本大概率可用，详见[已知限制](#已知限制) |
+| Gemini | 已验证于 Gemini 桌面端 1.29.2 / 1.29.3；其它版本大概率可用，详见[已知限制](#已知限制) |
 
 ## 快速开始
 
@@ -131,10 +131,11 @@ Gemini Proxy Helper v0.1.0
 [ OK ] 用户环境变量: 已同步：http://127.0.0.1:7897
 [INFO] Gemini 进程: 9 个进程
 [ OK ] Connector 出站: Connector 当前无活动连接；公网直连 0 条（无直连泄漏）
+[ OK ] UDP / WebRTC 活动: 非回环 UDP 套接字 0 个（未检测到 WebRTC/QUIC 活动）
 总体 / Overall: 已就绪 / READY
 ```
 
-判断标准：**没有出现 `[FAIL]` 或 `[WARN]` 行**（TUN 开启或 TCP 连接表读取失败也会判定为未就绪，返回退出码 `1`），且 Gemini 的活跃 IPv4 / IPv6 TCP 连接里没有公网直连。
+判断标准：**没有出现 `[FAIL]` 行**，且未出现 TUN 开启或 TCP 连接表读取失败等阻塞性 `[WARN]`（此时总体为 `READY`，退出码 `0`）。若 `UDP / WebRTC 活动` 项出现 `[WARN]`，它属于**提示性告警**：TCP 仍判定为 `READY`（退出码仍为 `0`），但会输出 `READY (UDP WARNING)` 提醒按需切换 TUN。
 
 ## 界面一览
 
@@ -142,8 +143,8 @@ Gemini Proxy Helper v0.1.0
 
 | 区域 | 说明 |
 |---|---|
-| 状态横幅 | 绿色：已就绪；红色：有项目待处理；黄色：检测到 TUN 已开启（此时由 TUN 接管，本工具设置不生效） |
-| 状态清单 | 7 项检查，每项带 `●` 颜色标记与具体细节（端口、地址、进程数等） |
+| 状态横幅 | 绿色：已就绪；红色：有项目待处理；黄色/琥珀色：检测到 TUN 已开启（此时由 TUN 接管，本工具设置不生效），或 TCP 已就绪但检测到非回环 UDP / WebRTC 活动（建议按需切 TUN） |
+| 状态清单 | 8 项检查，每项带 `●` 颜色标记与具体细节（端口、地址、进程数、UDP/WebRTC 活动等）；标题栏显示最近更新时间戳，右侧可切换自动刷新间隔（关闭 / 15s / 30s / 1m，默认 30s） |
 | 代理端口 | 自动识别出的端口，可手动修改；右侧显示端口来源（系统代理 / Clash 配置 / 上次使用 / 默认 / 手动） |
 | 操作按钮 | 「应用 / 修复」「回滚 / 关闭」「刷新状态」「重启 Gemini」（未运行时显示“启动 Gemini”） |
 | 操作记录 | 界面显示带时间戳的状态与操作事件；应用 / 同步 / 回滚 / 重启及异常会写入 `helper.log` |
@@ -166,7 +167,7 @@ GeminiProxyHelper.exe --rollback  [--lang zh|en] [--out FILE]
 
 | 参数 | 说明 |
 |---|---|
-| `--status` | 只读检查并输出状态报告；就绪返回 `0`，未就绪返回 `1` |
+| `--status` | 只读检查并输出状态报告；TCP 就绪返回 `0`（含提示性 UDP 告警），未就绪 / TUN 开启返回 `1` |
 | `--apply` | 写入环境变量与原生开关并保存端口设置；成功返回 `0` |
 | `--sync-port` | 按当前识别或指定的端口重新应用（同步端口） |
 | `--rollback` | 移除本工具写入的环境变量与原生开关 |
@@ -202,8 +203,8 @@ GeminiProxyHelper.exe --rollback  [--lang zh|en] [--out FILE]
    - 写入后广播 `WM_SETTINGCHANGE("Environment")`，使资源管理器启动的新进程能拿到新环境。Connector 使用其内置的 Go gRPC 代理链路读取这些变量。
 2. **原生开关**（`%LOCALAPPDATA%\Google\Gemini\Config\sys_preferences.json`）
    - 合并写入 `"EnableProxyResolver": true`，保留文件中其它已有键；写前把原文件备份到工具数据目录，并通过临时文件原子替换。
-3. **端口设置**（`%LOCALAPPDATA%\GeminiProxyHelper\settings.json`）
-   - 仅记录上次使用的 host、port 与界面语言。
+3. **工具设置**（`%LOCALAPPDATA%\GeminiProxyHelper\settings.json`）
+   - 仅记录上次使用的 host、port、界面语言与自动刷新间隔（`AutoRefreshSeconds`）。
 
 界面层（Chromium）与原生 Argo 本来就会读取 Windows 系统代理；系统代理本身由 Clash 等客户端管理，本工具不会修改它。
 
@@ -226,7 +227,7 @@ GeminiProxyHelper.exe --rollback  [--lang zh|en] [--out FILE]
 
 | 路径 | 内容 |
 |---|---|
-| `settings.json` | `{"Host":"127.0.0.1","Port":7897,"Language":"auto"}` |
+| `settings.json` | `{"Host":"127.0.0.1","Port":7897,"Language":"auto","AutoRefreshSeconds":30}` |
 | `helper.log` | 每次应用 / 同步 / 回滚 / 重启的时间戳日志 |
 | `backups\sys_preferences.<时间戳>.json` | 每次修改 `sys_preferences.json` 前的原始内容备份 |
 
@@ -247,6 +248,9 @@ GeminiProxyHelper.exe --rollback  [--lang zh|en] [--out FILE]
 
 **Q：会影响到其它程序吗？**
 会。用户级 `HTTP_PROXY` / `HTTPS_PROXY` 也会被之后启动的 curl、git、Python、Go 等命令行程序读取。若此时 Clash 没在运行，这些程序访问外网可能失败。`NO_PROXY` 已排除 `localhost`、`127.0.0.1`、`::1`。点「回滚」即可彻底清除。
+
+**Q：会有 DNS 或 WebRTC 泄露吗？实时语音怎么处理？**
+常规聊天、附件与 Connector 的 HTTPS / gRPC 流量经 `HTTP CONNECT` 直接把域名交给代理客户端解析与转发，一般不会触发本地 DNS 解析（但代理规则若含未加 `no-resolve` 的 `GEOIP` / `IP-CIDR`，代理自身仍可能解析本地 DNS）。而 Windows 系统 HTTP 代理只能代理 TCP、无法接管原生 UDP：如果实时语音等功能启动了 WebRTC UDP 通道，工具会在「UDP / WebRTC 活动」项给出 `[WARN]` 与琥珀色横幅提醒，此时建议按需临时切换 Clash Verge 的 TUN 模式（或搭配防火墙出站白名单）。
 
 **Q：用 TUN 模式不是更省事吗？**
 TUN 能接管全部流量，但会影响整机网络、可能与其它 VPN / 虚拟网卡冲突；本工具面向只想用普通系统代理的场景。如果检测到 Clash Verge 的 TUN 已开启，工具会提示“由 TUN 接管，本工具设置当前未生效”，不会假装成功。
@@ -271,11 +275,11 @@ TUN 能接管全部流量，但会影响整机网络、可能与其它 VPN / 虚
 ## 已知限制
 
 - **仅 Windows**，且未签名，分发时可能触发 SmartScreen。
-- **仅在 Gemini 桌面端 1.29.2 + Clash Verge / Mihomo（`127.0.0.1:7897`）上完成实测**；其它版本或代理客户端理论可用但未逐一验证。
+- **仅在 Gemini 桌面端 1.29.2 / 1.29.3 + Clash Verge / Mihomo（`127.0.0.1:7897`）上完成实测**；其它版本或代理客户端理论可用但未逐一验证。
 - **Connector 走代理依赖其内置的 gRPC-Go 代理链路**；若 Google 未来改用 QUIC 或移除此能力，环境变量将不再生效，工具会如实报未就绪。
-- **不检查 UDP / QUIC 流量**：状态页的“公网直连”统计基于 TCP 连接表；常规登录、聊天与 Connector 的 gRPC 均为 TCP，实测公网 TCP 直连为 0。
+- **HTTP 代理无法接管 UDP / QUIC / WebRTC 流量**：工具已通过 Windows 原生 `GetExtendedUdpTable`（IPv4 + IPv6）检测非回环 UDP 套接字活动；若使用实时语音等功能触发 UDP/WebRTC，状态页会给出琥珀色提醒，建议按需切换 Clash TUN 模式。
 - **启用 TUN 时**本工具的配置不生效（由 TUN 接管），状态页会给出提示。
-- **代理端口变化不会自动监测**：需要重新打开工具（或运行 `--status`）才会发现不一致；这是刻意不做常驻后台的取舍。
+- **关闭窗口后不后台监测**：自动刷新仅在主窗口打开期间运行；关闭窗口即彻底退出，无托盘常驻或后台守护。
 
 ## 从源码构建
 
@@ -291,7 +295,7 @@ powershell -ExecutionPolicy Bypass -File build\build.ps1
 powershell -ExecutionPolicy Bypass -File build\test.ps1
 ```
 
-脚本会调用系统自带的 C# 编译器编译 `src\*.cs`，输出 `dist\GeminiProxyHelper.exe` 并打印文件大小与 SHA-256。当前 v0.1.0 的构建产物约 64 KB。
+脚本会调用系统自带的 C# 编译器编译 `src\*.cs`，输出 `dist\GeminiProxyHelper.exe` 并打印文件大小与 SHA-256。当前构建产物约 71 KB（`v0.1.0` 发布包约 64 KB）。
 
 > 仓库不提交二进制文件（`.gitignore` 已忽略 `dist/`），正式发布时在 [Releases](https://github.com/Suhoiyis/gemini-proxy-helper/releases) 中附上 EXE 与对应 SHA-256。
 
@@ -303,13 +307,13 @@ gemini-proxy-helper/
 │  └─ ci.yml                Windows CI：自动测试、构建与 CLI 冒烟验证
 ├─ src/                     C# 源码（WinForms，零第三方依赖）
 │  ├─ Program.cs            入口：无参数进 GUI，带参数走 CLI（含全局异常日志）
-│  ├─ MainForm.cs           主窗口与异步交互（HiDPI 自适应、控件池复用）
+│  ├─ MainForm.cs           主窗口与异步交互（HiDPI 自适应、控件池复用、定时自动刷新）
 │  ├─ Cli.cs                命令行解析与 Unicode / UTF-8 输出
 │  ├─ Ops.cs                应用 / 回滚 / 重启 Gemini
 │  ├─ ConfigOps.cs          环境变量与 sys_preferences.json 读写、备份
 │  ├─ ProxyCore.cs          系统代理读取、端口识别、TUN 状态、IPv4/IPv6 监听探测
 │  ├─ StatusCollector.cs    状态检查项汇总与总体判定
-│  ├─ GeminiProbe.cs        进程与 Windows TCP 连接表分析（IPv4 + IPv6）
+│  ├─ GeminiProbe.cs        进程与 Windows TCP / UDP 表分析（IPv4 + IPv6）
 │  ├─ Strings.cs            中英双语文案
 │  ├─ Models.cs             数据模型、设置与日志
 │  └─ AssemblyInfo.cs       程序集信息

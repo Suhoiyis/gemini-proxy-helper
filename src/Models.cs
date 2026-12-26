@@ -65,12 +65,24 @@ namespace GeminiProxyHelper
 
     public class Settings
     {
+        public static readonly int[] AutoRefreshOptions = new int[] { 0, 15, 30, 60 };
+
         public string Host = "127.0.0.1";
         public int Port = 7897;
         public string Language = "auto";
+        public int AutoRefreshSeconds = 30;
 
         [ScriptIgnore]
         public bool LoadedFromFile;
+
+        public static int NormalizeAutoRefreshSeconds(int seconds)
+        {
+            for (int i = 0; i < AutoRefreshOptions.Length; i++)
+            {
+                if (AutoRefreshOptions[i] == seconds) return seconds;
+            }
+            return 30;
+        }
 
         public static Settings Load()
         {
@@ -95,6 +107,7 @@ namespace GeminiProxyHelper
                             s.LoadedFromFile = true;
                         }
                         if (!string.IsNullOrWhiteSpace(loaded.Language)) s.Language = loaded.Language.Trim();
+                        s.AutoRefreshSeconds = NormalizeAutoRefreshSeconds(loaded.AutoRefreshSeconds);
                     }
                 }
             }
@@ -172,6 +185,8 @@ namespace GeminiProxyHelper
         public int ConnectorEstablished;
         public int PublicEstablished;
         public bool NetstatOk;
+        public int NonLoopbackUdpCount;
+        public bool UdpTableOk;
     }
 
     public class StatusReport
@@ -188,6 +203,7 @@ namespace GeminiProxyHelper
         public List<CheckItem> Items = new List<CheckItem>();
         public bool Ready;
         public bool TunOn;
+        public bool UdpWarning;
         public int NotReadyCount;
         public string TargetHost = "127.0.0.1";
         public int TargetPort = 7897;

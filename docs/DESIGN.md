@@ -30,8 +30,11 @@
 | 环境变量 | 用户级 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | 与有效端口一致且 `NO_PROXY` 含本机回环 |
 | Gemini 进程 | `Gemini` / `GeminiConnector` / `GeminiAppLauncher` / `GeminiCrashpadHandler` | 运行中 / 未运行 |
 | Connector 连接 | Windows TCP 连接表（`GetExtendedTcpTable`，IPv4 + IPv6）按 PID 过滤 | Connector 到目标代理的 Established 数；Gemini 公网活跃 TCP 直连数（`ESTABLISHED` / `SYN_SENT`） |
+| UDP / WebRTC 活动 | Windows UDP 端口表（`GetExtendedUdpTable`，IPv4 + IPv6）按 PID 过滤 | 非回环 UDP 套接字数（不含 `127.x.x.x` / `::1`）；TUN 关闭且 > 0 时判警告提示 |
 
 Connector 出站判定：Gemini 运行时，若公网活跃 TCP 直连数为 0 即视为正常（Connector 有到目标代理的 Established 时显示“已连到”；空闲无活动连接时显示“无活动连接、无直连泄漏”）；出现公网直连则判失败。TCP 连接表查询失败时判警告并计入待处理项（阻止就绪）。
+
+UDP / WebRTC 告警：HTTP 代理只能代理 TCP，无法接管原生 UDP（例如实时语音的 WebRTC 或 QUIC）。Gemini 运行时检测到非回环 UDP 套接字且 TUN 未开启，状态页显示 `[WARN]` 且顶部横幅改为琥珀色提醒，建议按需切 TUN；该项作为风险提醒，不计入 `NotReadyCount`、不改变 TCP 就绪判定。
 
 总体状态：TUN 开启时提示“由 TUN 接管，无需本工具”；否则当系统代理开启且与目标 host:port 一致、端口有监听、TUN 未开启（off 或 unknown）、Argo 开关开启、环境变量与端口一致（且 Gemini 运行时 TCP 连接表查询成功、公网活跃直连为 0）时判为“已就绪”。
 
@@ -53,7 +56,7 @@ Connector 出站判定：Gemini 运行时，若公网活跃 TCP 直连数为 0 �
 - **同步端口**：与“应用”相同（同时刷新环境变量与原生开关、保存端口）；已去掉独立的“仅同步环境变量”分支，避免两处状态不一致。
 - **重启 Gemini**（单按钮，未运行时为“启动”）：结束 `Gemini` / `GeminiConnector` / `GeminiAppLauncher` / `GeminiCrashpadHandler` 进程后用资源管理器方式启动 `app-*\Gemini.exe`（取版本号最大者），使新环境生效。
 - **回滚**：确认后删除用户级 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`；删除 `sys_preferences.json` 的 `EnableProxyResolver` 键，若文件因此变空则删除该文件，否则保留其它键原样写回（写前备份）；广播环境变量；提示重启 Gemini。
-- **刷新**：重新执行全部状态检查。
+- **刷新**：重新执行全部状态检查；GUI 打开期间默认每 30 秒在后台静默自动刷新一次（可设为关闭 / 15 秒 / 30 秒 / 1 分钟并持久化），操作/弹窗期间自动跳过，关闭窗口即停止定时器。
 
 ## 6. i18n 与 CLI
 
@@ -64,7 +67,7 @@ Connector 出站判定：Gemini 运行时，若公网活跃 TCP 直连数为 0 �
 
 - 应用目录（发布）：`dist\GeminiProxyHelper.exe`；建议用户放到 `%LOCALAPPDATA%\GeminiProxyHelper\` 并建快捷方式（非必需）。
 - 运行时数据：`%LOCALAPPDATA%\GeminiProxyHelper\`
-  - `settings.json`：`{"Host": "127.0.0.1", "Port": 7897, "Language": "auto"}`
+  - `settings.json`：`{"Host": "127.0.0.1", "Port": 7897, "Language": "auto", "AutoRefreshSeconds": 30}`
   - `backups\sys_preferences.<时间戳>.json`
   - `helper.log`：操作日志
 - 工具不写入 Gemini 安装目录。
