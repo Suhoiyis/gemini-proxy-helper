@@ -1,0 +1,274 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v2.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional existing or target tag name to publish a GitHub Release (leave empty for build-only dry run)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-release-assets:
+    name: Build Release (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x86_64
+            cli_bin: target/release/google-ai-proxy-helper-cli.exe
+            cli_asset_name: google-ai-proxy-helper-cli-windows-x86_64.exe
+            bundles: nsis,msi
+          - os: macos-latest
+            platform: macos-arm64
+            cli_bin: target/release/google-ai-proxy-helper-cli
+            cli_asset_name: google-ai-proxy-helper-cli-macos-arm64
+            bundles: dmg
+          - os: ubuntu-22.04
+            platform: linux-x86_64
+            cli_bin: target/release/google-ai-proxy-helper-cli
+            cli_asset_name: google-ai-proxy-helper-cli-linux-x86_64
+            bundles: appimage,deb
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux Tauri v2 system dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libgtk-3-dev
+
+      - name: Run workspace unit tests
+        run: cargo test --workspace
+
+      - name: Build pure CLI binary
+        run: cargo build --release -p proxy-helper-cli
+
+      - name: Verify CLI binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cli = Join-Path $PWD "${{ matrix.cli_bin }}"
+          if (-not (Test-Path $cli)) {
+            throw "CLI binary not found at $cli"
+          }
+
+          function Assert-CliExit([string[]]$ArgList, [int]$Expected) {
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+              & $cli @ArgList
+              $code = $LASTEXITCODE
+            } finally {
+              $ErrorActionPreference = $prevEap
+            }
+            if ($code -ne $Expected) {
+              throw "Expected exit code $Expected for '$($ArgList -join ' ')', got $code"
+            }
+          }
+
+          Assert-CliExit @('--help') 0
+          Assert-CliExit @('--status', '--port', '99999') 2
+          Assert-CliExit @('--help', '--unknown') 2
+
+      - name: Verify CLI binary (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          CLI="${{ matrix.cli_bin }}"
+          test -x "$CLI"
+
+          assert_cli_exit() {
+            local expected="$1"
+            shift
+            set +e
+            "$CLI" "$@"
+            local rc=$?
+            set -e
+            if [ "$rc" -ne "$expected" ]; then
+              echo "Expected exit code $expected for '$*', got $rc" >&2
+              exit 1
+            fi
+          }
+
+          assert_cli_exit 0 --help
+          assert_cli_exit 2 --status --port 99999
+          assert_cli_exit 2 --help --unknown
+
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            assert_cli_exit 2 --status --target gemini
+
+            LDD_OUT="$(ldd "$CLI")"
+            echo "$LDD_OUT"
+            if echo "$LDD_OUT" | grep -Eqi '(webkit2gtk|libgtk)'; then
+              echo "ERROR: Linux CLI binary must not link against webkit2gtk or libgtk" >&2
+              exit 1
+            fi
+          fi
+
+      - name: Cache Tauri CLI (v2)
+        id: cache-tauri-cli
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-tauri*
+          key: tauri-cli-v2-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Tauri CLI (v2)
+        if: steps.cache-tauri-cli.outputs.cache-hit != 'true'
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Build unsigned/ad-hoc signed Tauri GUI bundle
+        env:
+          CI: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: cargo tauri build --bundles ${{ matrix.bundles }}
+
+      - name: Stage release artifacts and SHA-256 checksums (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $outDir = Join-Path $PWD "release-assets"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $nsis = @(Get-ChildItem -Path target/release/bundle/nsis -Filter *.exe -ErrorAction SilentlyContinue)
+          $msi = @(Get-ChildItem -Path target/release/bundle/msi -Filter *.msi -ErrorAction SilentlyContinue)
+          if ($nsis.Count -eq 0 -or $msi.Count -eq 0) {
+            throw "Expected both NSIS (.exe) and MSI (.msi) bundles under target/release/bundle (found nsis=$($nsis.Count), msi=$($msi.Count))"
+          }
+
+          foreach ($b in ($nsis + $msi)) {
+            $safeName = $b.Name -replace ' ', '-'
+            Copy-Item -Path $b.FullName -Destination (Join-Path $outDir $safeName)
+          }
+
+          Copy-Item -Path "${{ matrix.cli_bin }}" -Destination (Join-Path $outDir "${{ matrix.cli_asset_name }}")
+
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          $assets = @(Get-ChildItem -File -Path $outDir)
+          foreach ($asset in $assets) {
+            $hash = (Get-FileHash -Path $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            [System.IO.File]::WriteAllText("$($asset.FullName).sha256", "$hash  $($asset.Name)`n", $utf8NoBom)
+          }
+
+          Get-ChildItem -Path $outDir
+
+      - name: Stage release artifacts and SHA-256 checksums (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="$PWD/release-assets"
+          mkdir -p "$OUT_DIR"
+
+          shopt -s nullglob
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            bundles=(target/release/bundle/dmg/*.dmg)
+            if [ "${#bundles[@]}" -eq 0 ]; then
+              echo "Expected .dmg bundle under target/release/bundle/dmg" >&2
+              exit 1
+            fi
+          else
+            appimages=(target/release/bundle/appimage/*.AppImage)
+            debs=(target/release/bundle/deb/*.deb)
+            if [ "${#appimages[@]}" -eq 0 ] || [ "${#debs[@]}" -eq 0 ]; then
+              echo "Expected both .AppImage and .deb bundles under target/release/bundle (found appimage=${#appimages[@]}, deb=${#debs[@]})" >&2
+              exit 1
+            fi
+            bundles=("${appimages[@]}" "${debs[@]}")
+          fi
+
+          for f in "${bundles[@]}"; do
+            base="$(basename "$f")"
+            safe_name="${base// /-}"
+            cp "$f" "$OUT_DIR/$safe_name"
+          done
+
+          cp "${{ matrix.cli_bin }}" "$OUT_DIR/${{ matrix.cli_asset_name }}"
+          chmod +x "$OUT_DIR/${{ matrix.cli_asset_name }}"
+
+          cd "$OUT_DIR"
+          for asset in *; do
+            if [[ "$asset" == *.sha256 ]]; then
+              continue
+            fi
+            if [ "${{ runner.os }}" = "macOS" ]; then
+              shasum -a 256 "$asset" > "${asset}.sha256"
+            else
+              sha256sum "$asset" > "${asset}.sha256"
+            fi
+          done
+
+          ls -lh "$OUT_DIR"
+
+      - name: Upload staged release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-release-assets
+    if: startsWith(github.ref, 'refs/tags/v2.') || inputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all staged release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: all-release-assets
+          merge-multiple: true
+
+      - name: Verify SHA-256 checksums before publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd all-release-assets
+          ls -lh
+          for sha in *.sha256; do
+            sha256sum -c "$sha"
+          done
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          body: |
+            ### Platform Installation Notes (Unsigned / Ad-hoc Signed)
+            - **Windows (`x86_64`)**: `.exe` (NSIS installer) / `.msi` + `google-ai-proxy-helper-cli-windows-x86_64.exe`. If SmartScreen prompts, click **More info -> Run anyway**.
+            - **macOS (`arm64`)**: `.dmg` + `google-ai-proxy-helper-cli-macos-arm64`. After dragging to `/Applications`, clear quarantine before first run:
+              ```bash
+              xattr -cr "/Applications/Google AI Proxy Helper.app"
+              ```
+            - **Linux (`x86_64`)**: `.AppImage` / `.deb` + `google-ai-proxy-helper-cli-linux-x86_64` (zero `webkit2gtk`/`libgtk` dependency; covers Antigravity only).
+            - **Checksum verification**: Every artifact includes a matching `.sha256` file (`sha256sum -c <file>.sha256` on Linux, `shasum -a 256 -c <file>.sha256` on macOS, or `Get-FileHash` on Windows).
+          files: all-release-assets/*

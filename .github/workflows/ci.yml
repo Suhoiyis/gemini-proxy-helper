@@ -12,37 +12,197 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
-    runs-on: windows-latest
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x86_64
+            cli_bin: target/release/google-ai-proxy-helper-cli.exe
+            bundles: nsis,msi
+          - os: macos-latest
+            platform: macos-arm64
+            cli_bin: target/release/google-ai-proxy-helper-cli
+            bundles: dmg
+          - os: ubuntu-22.04
+            platform: linux-x86_64
+            cli_bin: target/release/google-ai-proxy-helper-cli
+            bundles: appimage,deb
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run unit tests
-        shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File build\test.ps1
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Build EXE
-        shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File build\build.ps1
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
 
-      - name: CLI smoke test
-        shell: powershell
+      - name: Install Linux Tauri v2 system dependencies
+        if: runner.os == 'Linux'
+        shell: bash
         run: |
-          $exe = Join-Path $PWD 'dist\GeminiProxyHelper.exe'
-          function Assert-Exit($argList, $expected) {
-            $p = Start-Process -FilePath $exe -ArgumentList $argList -Wait -PassThru -NoNewWindow
-            if ($p.ExitCode -ne $expected) {
-              throw "Expected exit code $expected for '$($argList -join ' ')', got $($p.ExitCode)"
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libgtk-3-dev
+
+      - name: Run workspace unit tests
+        run: cargo test --workspace
+
+      - name: Build pure CLI binary
+        run: cargo build --release -p proxy-helper-cli
+
+      - name: CLI smoke tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cli = Join-Path $PWD "${{ matrix.cli_bin }}"
+          if (-not (Test-Path $cli)) {
+            throw "CLI binary not found at $cli"
+          }
+
+          function Assert-CliExit([string[]]$ArgList, [int]$Expected) {
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+              & $cli @ArgList
+              $code = $LASTEXITCODE
+            } finally {
+              $ErrorActionPreference = $prevEap
+            }
+            if ($code -ne $Expected) {
+              throw "Expected exit code $Expected for '$($ArgList -join ' ')', got $code"
             }
           }
-          Assert-Exit @('--help') 0
-          Assert-Exit @('--status', '--port', '99999') 2
-          Assert-Exit @('--help', '--unknown') 2
 
-      - name: Upload build artifact
+          Assert-CliExit @('--help') 0
+          Assert-CliExit @('--status', '--port', '99999') 2
+          Assert-CliExit @('--help', '--unknown') 2
+
+      - name: CLI smoke tests (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          CLI="${{ matrix.cli_bin }}"
+          test -x "$CLI"
+
+          assert_cli_exit() {
+            local expected="$1"
+            shift
+            set +e
+            "$CLI" "$@"
+            local rc=$?
+            set -e
+            if [ "$rc" -ne "$expected" ]; then
+              echo "Expected exit code $expected for '$*', got $rc" >&2
+              exit 1
+            fi
+          }
+
+          assert_cli_exit 0 --help
+          assert_cli_exit 2 --status --port 99999
+          assert_cli_exit 2 --help --unknown
+
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            assert_cli_exit 2 --status --target gemini
+
+            echo "=== Checking dynamic libraries of $CLI ==="
+            LDD_OUT="$(ldd "$CLI")"
+            echo "$LDD_OUT"
+            if echo "$LDD_OUT" | grep -Eqi '(webkit2gtk|libgtk)'; then
+              echo "ERROR: Linux CLI binary must not link against webkit2gtk or libgtk" >&2
+              exit 1
+            fi
+          fi
+
+      - name: Cache Tauri CLI (v2)
+        id: cache-tauri-cli
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-tauri*
+          key: tauri-cli-v2-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Tauri CLI (v2)
+        if: steps.cache-tauri-cli.outputs.cache-hit != 'true'
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Build Tauri GUI bundle
+        env:
+          CI: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: cargo tauri build --bundles ${{ matrix.bundles }}
+
+      - name: Collect GUI bundle artifacts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/gui | Out-Null
+          $nsis = @(Get-ChildItem -Path target/release/bundle/nsis -Filter *.exe -ErrorAction SilentlyContinue)
+          $msi = @(Get-ChildItem -Path target/release/bundle/msi -Filter *.msi -ErrorAction SilentlyContinue)
+          if ($nsis.Count -eq 0 -or $msi.Count -eq 0) {
+            throw "Expected both NSIS (.exe) and MSI (.msi) bundles under target/release/bundle (found nsis=$($nsis.Count), msi=$($msi.Count))"
+          }
+          foreach ($f in ($nsis + $msi)) {
+            Copy-Item -Path $f.FullName -Destination dist/gui/
+          }
+          Get-ChildItem -Path dist/gui
+
+      - name: Collect GUI bundle artifacts (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/gui
+          shopt -s nullglob
+          files=(target/release/bundle/dmg/*.dmg)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No macOS GUI bundle artifacts (.dmg) found under target/release/bundle/dmg" >&2
+            exit 1
+          fi
+          cp "${files[@]}" dist/gui/
+          ls -lh dist/gui
+
+      - name: Collect GUI bundle artifacts (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/gui
+          shopt -s nullglob
+          appimages=(target/release/bundle/appimage/*.AppImage)
+          debs=(target/release/bundle/deb/*.deb)
+          if [ "${#appimages[@]}" -eq 0 ] || [ "${#debs[@]}" -eq 0 ]; then
+            echo "Expected both .AppImage and .deb bundles under target/release/bundle (found appimage=${#appimages[@]}, deb=${#debs[@]})" >&2
+            exit 1
+          fi
+          cp "${appimages[@]}" "${debs[@]}" dist/gui/
+          ls -lh dist/gui
+
+      - name: Upload GUI bundle artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GeminiProxyHelper-win-anycpu
-          path: dist/GeminiProxyHelper.exe
+          name: google-ai-proxy-helper-gui-${{ matrix.platform }}
+          path: dist/gui/*
+          if-no-files-found: error
+
+      - name: Upload CLI binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: google-ai-proxy-helper-cli-${{ matrix.platform }}
+          path: ${{ matrix.cli_bin }}
+          if-no-files-found: error
