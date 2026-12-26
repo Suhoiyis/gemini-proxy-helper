@@ -5,6 +5,8 @@
 
 pub mod config;
 pub mod models;
+pub mod platform;
+pub mod probe;
 pub mod profile;
 pub mod proxy;
 pub mod strings;
