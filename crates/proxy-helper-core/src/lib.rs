@@ -1,0 +1,4 @@
+//! Core library for Google AI Proxy Helper v2.0.0.
+//!
+//! Zero GUI / Tauri dependencies; shared by both the pure GUI shell (`src-tauri`)
+//! and the pure console CLI companion (`crates/proxy-helper-cli`).

@@ -1,0 +1,12 @@
+[package]
+name = "proxy-helper-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "google-ai-proxy-helper-cli"
+path = "src/main.rs"
+
+[dependencies]
+proxy-helper-core = { path = "../proxy-helper-core" }
