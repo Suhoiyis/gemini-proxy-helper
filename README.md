@@ -26,7 +26,7 @@
 
 | 平台 | 架构（默认发布） | Gemini 桌面端 | Antigravity | GUI 安装包 | 纯 CLI 伴生二进制 |
 |---|---|---|---|---|---|
-| **Windows** | `x86_64` | 支持（默认） | 支持 | `.exe` (NSIS) / `.msi` | `google-ai-proxy-helper-cli.exe`（原生阻塞控制台） |
+| **Windows** | `x86_64` | 支持（默认） | 支持 | `.exe` (NSIS) / `.msi` / 便携 `.exe` | `google-ai-proxy-helper-cli.exe`（原生阻塞控制台） |
 | **macOS** | `arm64` | 支持（默认） | 支持 | `.dmg` | `google-ai-proxy-helper-cli` |
 | **Linux** | `x86_64` | 不支持（GUI 隐藏，CLI 返回退出码 `2`） | 支持（默认） | `.AppImage` / `.deb` | `google-ai-proxy-helper-cli`（**零 `webkit2gtk`/`libgtk` 依赖**） |
 
@@ -57,7 +57,7 @@ Gemini 桌面端与 Antigravity 均采用**双网络栈架构**：
 从 [Releases](https://github.com/Suhoiyis/gemini-proxy-helper/releases) 下载对应平台产物，并核对同目录 `.sha256` 校验文件：
 
 - **Windows (`x86_64`)**：
-  - 安装 `.exe` (NSIS) 或 `.msi`（或直接运行编译产物 `google-ai-proxy-helper.exe`），命令行工具使用 `google-ai-proxy-helper-cli.exe`。
+  - 安装 `.exe` (NSIS) / `.msi`，或直接双击免安装便携版 `google-ai-proxy-helper-portable-windows-x86_64.exe`；命令行工具使用 `google-ai-proxy-helper-cli.exe`。
   - 首次运行若触发 Windows SmartScreen，点击 **更多信息 → 仍要运行**。
   - 若此前使用过旧版 `GeminiProxyHelper`（v0.1.x），首次启动会**只读**迁移 `%LOCALAPPDATA%\GeminiProxyHelper\settings.json` 中的端口、语言与自动刷新设置（绝不修改或删除旧目录文件）。
 - **macOS (`arm64`)**：
@@ -79,10 +79,10 @@ Gemini 桌面端与 Antigravity 均采用**双网络栈架构**：
 双击打开一页式窗口（不解析 CLI 子命令、不驻留托盘、关闭窗口即退出）：
 
 - 顶部切换目标应用（`Gemini` / `Antigravity`；Linux 仅展示 `Antigravity`）。
-- 自动识别代理端口（优先级：系统代理 → Clash Verge `mixed-port` → 上次保存 → 默认 `7897`），支持手动修改与「自动识别」。
-- 状态清单实时展示 8 项检查（Antigravity 自动隐藏原生 Argo 项，显示 7 项），支持自动刷新（关闭 / 15s / 30s / 60s，操作或弹窗期间自动暂停）与中/英实时切换。
-- Antigravity 专属选项：`强制 HTTP/1.1`（`GODEBUG=http2client=0`，默认开启）、`禁用 QUIC`（`--disable-quic`，默认关闭）。
-- 若未自动探测到目标可执行文件，界面内联提供「浏览…」按钮手动选择并持久化。
+- 自动识别代理端口（优先级：系统代理 → Clash Verge `mixed-port` → 上次保存 → 默认 `7897`），支持输入纯端口（如 `7897`）或 `host:port`（如 `192.168.1.10:7897`）以及「自动识别」。
+- 状态清单实时展示 8 项检查（Antigravity 自动隐藏原生 Argo 项，显示 7 项），支持自动刷新（关闭 / 15s / 30s / 60s，操作或弹窗期间自动暂停）、一键「复制诊断」报告与中/英实时切换。
+- Antigravity 专属选项：`强制 HTTP/1.1`（`GODEBUG=http2client=0`，默认开启）、`禁用 QUIC`（`--disable-quic`，默认关闭）；切换到 Antigravity 时突出「启动 / 重启 Antigravity」为主按钮，启动时自动保存代理地址并清理 Windows 全局残留变量。
+- 程序路径栏常驻展示当前识别到的目标可执行文件，随时支持「更改…」手动指定与「恢复自动」重置。
 
 ### 2. 纯控制台 CLI（`google-ai-proxy-helper-cli`）
 

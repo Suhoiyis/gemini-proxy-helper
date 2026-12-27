@@ -15,15 +15,25 @@ const COPY = {
     autoRefresh30: "每 30 秒",
     autoRefresh60: "每 1 分钟",
     portLabel: "代理端口",
+    portPlaceholder: "7897 或 host:port",
     detectBtn: "自动识别",
+    copyDiagBtn: "复制诊断",
+    copiedBtn: "已复制",
     agyOptionsLabel: "Antigravity 选项",
     forceHttp1Label: "强制 HTTP/1.1",
     disableQuicLabel: "禁用 QUIC",
     exePathLabel: "程序路径",
     exePathMissing: "未自动探测到 {target} 可执行文件，请手动指定",
     exePathMissingCustom: "自定义路径无效：{path}",
+    exePathCustomSuffix: "（手动指定）",
     browseBtn: "浏览…",
+    changeBtn: "更改…",
+    resetAutoBtn: "恢复自动",
     applyBtn: "应用 / 修复",
+    applyTooltipGemini: "启用 Gemini 原生 Argo 开关、清理全局残留并保存代理配置",
+    applyTooltipAgy: "仅保存代理地址并清理 Windows 全局残留变量（启动 Antigravity 时也会自动执行）",
+    launchTooltipAgy: "自动保存当前代理地址，并以进程级代理参数和环境变量启动 / 重启 Antigravity",
+    launchTooltipGemini: "以进程级代理环境变量启动 / 重启 Gemini",
     rollbackBtn: "回滚 / 关闭",
     refreshBtn: "刷新状态",
     startTarget: "启动 {target}",
@@ -46,7 +56,7 @@ const COPY = {
       "TCP 已就绪（{url}），但检测到 {count} 个非回环 UDP 套接字（HTTP 代理无法接管 UDP/WebRTC，建议按需切 TUN）",
     bannerNotReady: "未就绪：有 {count} 项需要处理",
     bannerTun: "TUN 已开启：流量由 TUN 接管，本工具的设置当前未生效",
-    bannerInvalidPort: "端口必须是 1-65535 的整数。",
+    bannerInvalidPort: "请输入有效端口（1-65535）或代理地址（如 192.168.1.10:7897）。",
     bannerNoTauri: "未检测到 Tauri 运行时（window.__TAURI__.core.invoke 不可用）。",
     checklistLoading: "正在读取状态…",
     checklistEmpty: "暂无状态检查项。",
@@ -81,6 +91,9 @@ const COPY = {
     logLanguage: "界面语言已设为：{label}",
     logOptionChanged: "已更新 {target} 启动选项（HTTP/1.1={http1}，禁用 QUIC={quic}）",
     logExePicked: "已选择 {target} 可执行文件：{path}",
+    logExeReset: "已恢复 {target} 程序路径为自动探测",
+    logCopyDiagOk: "已复制诊断报告到剪贴板",
+    logCopyDiagFail: "复制诊断报告失败：{msg}",
     logReady: "状态：已就绪（{url}）",
     logReadyUdp: "状态：TCP 已就绪（{url}），检测到 {count} 个非回环 UDP 套接字",
     logNotReady: "状态：未就绪（{count} 项待处理）",
@@ -108,15 +121,25 @@ const COPY = {
     autoRefresh30: "Every 30s",
     autoRefresh60: "Every 1 min",
     portLabel: "Proxy port",
+    portPlaceholder: "7897 or host:port",
     detectBtn: "Auto-detect",
+    copyDiagBtn: "Copy diagnostics",
+    copiedBtn: "Copied",
     agyOptionsLabel: "Antigravity options",
     forceHttp1Label: "Force HTTP/1.1",
     disableQuicLabel: "Disable QUIC",
     exePathLabel: "App path",
     exePathMissing: "{target} executable was not auto-detected. Choose it manually.",
     exePathMissingCustom: "Custom path not found: {path}",
+    exePathCustomSuffix: " (custom)",
     browseBtn: "Browse…",
+    changeBtn: "Change…",
+    resetAutoBtn: "Auto",
     applyBtn: "Apply / Repair",
+    applyTooltipGemini: "Enable Gemini native Argo switch, clear stale global env vars, and save proxy settings",
+    applyTooltipAgy: "Save proxy address and clear stale Windows global env vars (also runs automatically on Launch)",
+    launchTooltipAgy: "Save proxy settings and launch / restart Antigravity with process-scoped proxy flags and env vars",
+    launchTooltipGemini: "Launch / restart Gemini with process-scoped proxy env vars",
     rollbackBtn: "Rollback / Off",
     refreshBtn: "Refresh",
     startTarget: "Start {target}",
@@ -139,7 +162,7 @@ const COPY = {
       "TCP ready ({url}), but detected {count} non-loopback UDP socket(s) (HTTP proxy cannot capture UDP/WebRTC; switch to TUN if needed)",
     bannerNotReady: "Not ready: {count} item(s) need attention",
     bannerTun: "TUN is on: traffic is handled by TUN; this tool's settings are not in effect",
-    bannerInvalidPort: "Port must be an integer between 1 and 65535.",
+    bannerInvalidPort: "Enter a valid port (1-65535) or host:port (e.g. 192.168.1.10:7897).",
     bannerNoTauri: "Tauri runtime not detected (window.__TAURI__.core.invoke unavailable).",
     checklistLoading: "Loading status checks…",
     checklistEmpty: "No status check items available.",
@@ -174,6 +197,9 @@ const COPY = {
     logLanguage: "Language: {label}",
     logOptionChanged: "Updated {target} launch options (HTTP/1.1={http1}, Disable QUIC={quic})",
     logExePicked: "Selected {target} executable: {path}",
+    logExeReset: "Reset {target} app path to auto-detect",
+    logCopyDiagOk: "Copied diagnostics report to clipboard",
+    logCopyDiagFail: "Failed to copy diagnostics: {msg}",
     logReady: "Status: ready ({url})",
     logReadyUdp: "Status: TCP ready ({url}), detected {count} non-loopback UDP socket(s)",
     logNotReady: "Status: not ready ({count} item(s))",
@@ -212,6 +238,7 @@ const state = {
     },
   },
   host: "127.0.0.1",
+  detectedHost: "127.0.0.1",
   portText: "7897",
   source: "default",
   target: "gemini",
@@ -219,6 +246,7 @@ const state = {
   resolvedExePath: "",
   lastReport: null,
   lastUpdatedAt: null,
+  copyFeedbackTimerId: null,
   busy: false,
   refreshInFlight: false,
   modalOpen: false,
@@ -237,6 +265,7 @@ const el = {
   statusBannerText: document.getElementById("status-banner-text"),
   checklistHeading: document.getElementById("checklist-heading"),
   updatedAt: document.getElementById("updated-at"),
+  btnCopyDiag: document.getElementById("btn-copy-diag"),
   autoRefreshLabel: document.getElementById("auto-refresh-label"),
   autoRefreshSelect: document.getElementById("auto-refresh-select"),
   checklistBody: document.getElementById("checklist-body"),
@@ -253,6 +282,7 @@ const el = {
   exePathRow: document.getElementById("exe-path-row"),
   exePathLabel: document.getElementById("exe-path-label"),
   exePathValue: document.getElementById("exe-path-value"),
+  btnResetExe: document.getElementById("btn-reset-exe"),
   btnBrowseExe: document.getElementById("btn-browse-exe"),
   btnApply: document.getElementById("btn-apply"),
   btnRollback: document.getElementById("btn-rollback"),
@@ -397,12 +427,90 @@ function formatTimeHMS(date) {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+function isValidHostText(host) {
+  if (!host) return false;
+  let h = String(host).trim();
+  if (h.startsWith("[") && h.endsWith("]") && h.length >= 2) {
+    h = h.slice(1, -1);
+  }
+  if (!h) return false;
+  for (let i = 0; i < h.length; i++) {
+    const ch = h[i];
+    const code = h.charCodeAt(i);
+    if (code <= 32 || code === 127) return false;
+    if (ch === "/" || ch === "\\" || ch === "@" || ch === "?" || ch === "#" || ch === ";") {
+      return false;
+    }
+  }
+  if (h.includes(":")) {
+    return /^[0-9a-fA-F:]+$/.test(h);
+  }
+  return true;
+}
+
+function formatInputEndpoint(host, port) {
+  const cleanHost = String(host || "127.0.0.1").trim();
+  const unwrapped =
+    cleanHost.startsWith("[") && cleanHost.endsWith("]") && cleanHost.length >= 2
+      ? cleanHost.slice(1, -1)
+      : cleanHost;
+  if (!unwrapped || unwrapped === "127.0.0.1") {
+    return String(port);
+  }
+  return formatEndpoint(unwrapped, port);
+}
+
+function parseEndpointInput() {
+  let raw = el.portInput.value.trim();
+  if (!raw) return null;
+
+  if (/^\d{1,5}$/.test(raw)) {
+    const port = Number.parseInt(raw, 10);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return { host: state.detectedHost || "127.0.0.1", port };
+  }
+
+  const lower = raw.toLowerCase();
+  if (lower.startsWith("http://")) {
+    raw = raw.slice(7);
+  } else if (lower.startsWith("https://")) {
+    raw = raw.slice(8);
+  } else if (raw.includes("://")) {
+    return null;
+  }
+
+  const slashIdx = raw.indexOf("/");
+  if (slashIdx >= 0) {
+    raw = raw.slice(0, slashIdx);
+  }
+  if (!raw) return null;
+
+  let hostPart = "";
+  let portPart = "";
+  if (raw.startsWith("[")) {
+    const closeIdx = raw.indexOf("]");
+    if (closeIdx < 0) return null;
+    hostPart = raw.slice(1, closeIdx).trim();
+    const rest = raw.slice(closeIdx + 1);
+    if (!rest.startsWith(":")) return null;
+    portPart = rest.slice(1).trim();
+  } else {
+    const colonIdx = raw.lastIndexOf(":");
+    if (colonIdx <= 0) return null;
+    hostPart = raw.slice(0, colonIdx).trim();
+    portPart = raw.slice(colonIdx + 1).trim();
+  }
+
+  if (!isValidHostText(hostPart)) return null;
+  if (!/^\d{1,5}$/.test(portPart)) return null;
+  const port = Number.parseInt(portPart, 10);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return { host: hostPart, port };
+}
+
 function parsePortInput() {
-  const trimmed = el.portInput.value.trim();
-  if (!/^\d{1,5}$/.test(trimmed)) return null;
-  const n = Number.parseInt(trimmed, 10);
-  if (!Number.isInteger(n) || n < 1 || n > 65535) return null;
-  return n;
+  const parsed = parseEndpointInput();
+  return parsed ? parsed.port : null;
 }
 
 function formatError(err) {
@@ -577,12 +685,16 @@ function applyLanguageChrome() {
   el.autoRefreshSelect.value = String(normalizeAutoRefreshSeconds(state.settings.auto_refresh_seconds));
 
   el.portLabel.textContent = t("portLabel");
+  el.portInput.placeholder = t("portPlaceholder");
   el.btnDetect.textContent = t("detectBtn");
+  if (!state.copyFeedbackTimerId) {
+    el.btnCopyDiag.textContent = t("copyDiagBtn");
+  }
   el.agyOptionsLabel.textContent = t("agyOptionsLabel");
   el.optForceHttp1Label.textContent = t("forceHttp1Label");
   el.optDisableQuicLabel.textContent = t("disableQuicLabel");
   el.exePathLabel.textContent = t("exePathLabel");
-  el.btnBrowseExe.textContent = t("browseBtn");
+  el.btnResetExe.textContent = t("resetAutoBtn");
 
   el.btnApply.textContent = t("applyBtn");
   el.btnRollback.textContent = t("rollbackBtn");
@@ -636,8 +748,10 @@ function renderUpdatedAt() {
 }
 
 function renderPortSource() {
-  const portRaw = el.portInput.value.trim();
-  const endpoint = formatEndpoint(state.host, portRaw || "?");
+  const parsed = parseEndpointInput();
+  const endpoint = parsed
+    ? formatEndpoint(parsed.host, parsed.port)
+    : formatEndpoint(state.host, "?");
   el.portSource.textContent = t("srcFormat", {
     source: sourceLabel(state.source),
     endpoint,
@@ -653,13 +767,27 @@ function renderAntigravityOptions() {
 
 function renderExePathRow() {
   const resolved = String(state.resolvedExePath || "").trim();
+  const customPath = String(state.settings.custom_app_paths?.[state.target] || "").trim();
+  const hasCustom = customPath.length > 0;
+
+  el.exePathRow.hidden = false;
+  el.btnResetExe.hidden = !hasCustom;
+
   if (resolved) {
-    el.exePathRow.hidden = true;
+    el.exePathRow.classList.remove("exe-path-row--warn");
+    el.exePathLabel.className = "field-label field-label--muted";
+    el.exePathValue.textContent = hasCustom
+      ? `${resolved}${t("exePathCustomSuffix")}`
+      : resolved;
+    el.exePathValue.title = resolved;
+    el.btnBrowseExe.textContent = t("changeBtn");
     return;
   }
-  el.exePathRow.hidden = false;
-  const customPath = String(state.settings.custom_app_paths?.[state.target] || "").trim();
-  if (customPath) {
+
+  el.exePathRow.classList.add("exe-path-row--warn");
+  el.exePathLabel.className = "field-label field-label--warn";
+  el.btnBrowseExe.textContent = t("browseBtn");
+  if (hasCustom) {
     el.exePathValue.textContent = t("exePathMissingCustom", { path: customPath });
     el.exePathValue.title = customPath;
   } else {
@@ -670,9 +798,22 @@ function renderExePathRow() {
 
 function renderLaunchButton() {
   const name = targetDisplayName();
+  const isAgy = state.target === "antigravity";
   el.btnLaunch.textContent = state.targetRunning
     ? t("restartTarget", { target: name })
     : t("startTarget", { target: name });
+
+  if (isAgy) {
+    el.btnLaunch.className = "btn btn-primary";
+    el.btnApply.className = "btn btn-secondary";
+    el.btnLaunch.title = t("launchTooltipAgy");
+    el.btnApply.title = t("applyTooltipAgy");
+  } else {
+    el.btnApply.className = "btn btn-primary";
+    el.btnLaunch.className = "btn btn-launch";
+    el.btnLaunch.title = t("launchTooltipGemini");
+    el.btnApply.title = t("applyTooltipGemini");
+  }
 }
 
 function renderFooter() {
@@ -762,6 +903,7 @@ function applyStatusBundle(bundle, { logResult = false, updateTimestamp = true }
   renderUpdatedAt();
   renderLaunchButton();
   renderExePathRow();
+  el.btnCopyDiag.disabled = state.busy || !state.lastReport;
 
   if (report) {
     renderBannerFromReport(report);
@@ -787,11 +929,13 @@ function setBusy(busy) {
   const disabled = state.busy;
   el.targetBtnGemini.disabled = disabled;
   el.targetBtnAntigravity.disabled = disabled;
+  el.btnCopyDiag.disabled = disabled || !state.lastReport;
   el.autoRefreshSelect.disabled = disabled;
   el.portInput.disabled = disabled;
   el.btnDetect.disabled = disabled;
   el.optForceHttp1.disabled = disabled;
   el.optDisableQuic.disabled = disabled;
+  el.btnResetExe.disabled = disabled;
   el.btnBrowseExe.disabled = disabled;
   el.btnApply.disabled = disabled;
   el.btnRollback.disabled = disabled;
@@ -821,14 +965,18 @@ function configureAutoRefreshTimer() {
 }
 
 async function refreshStatusSilent() {
-  const port = parsePortInput();
-  if (port === null) return;
+  const ep = parseEndpointInput();
+  if (!ep) return;
   const gen = ++state.refreshGeneration;
   const target = state.target;
-  const host = state.host;
+  state.host = ep.host;
   state.refreshInFlight = true;
   try {
-    const bundle = await invokeCmd("collect_status", { target, host, port });
+    const bundle = await invokeCmd("collect_status", {
+      target,
+      host: ep.host,
+      port: ep.port,
+    });
     if (gen !== state.refreshGeneration || state.busy || target !== state.target) {
       return;
     }
@@ -845,10 +993,10 @@ async function refreshStatusSilent() {
 // ---------------------------------------------------------------------------
 
 function buildSettingsPayload() {
-  const parsedPort = parsePortInput();
+  const ep = parseEndpointInput();
   return {
-    host: state.host || "127.0.0.1",
-    port: parsedPort !== null ? parsedPort : state.settings.port || 7897,
+    host: ep ? ep.host : state.host || "127.0.0.1",
+    port: ep ? ep.port : state.settings.port || 7897,
     language: state.settings.language || "auto",
     auto_refresh_seconds: normalizeAutoRefreshSeconds(state.settings.auto_refresh_seconds),
     selected_target: state.target,
@@ -919,49 +1067,51 @@ async function detectAndCollect({ logDetect = true, logStatus = true } = {}) {
   const det = await invokeCmd("detect_port", { target: state.target });
   if (det) {
     state.host = String(det.host || "127.0.0.1").trim() || "127.0.0.1";
+    state.detectedHost = state.host;
     const port = Number(det.port) || 7897;
     state.source = String(det.source || "default").toLowerCase();
-    state.portText = String(port);
+    state.portText = formatInputEndpoint(state.host, port);
     el.portInput.value = state.portText;
     el.portInput.classList.remove("is-invalid");
     renderPortSource();
     if (logDetect) {
-      appendLog(t("logDetect", { port, source: sourceLabel(state.source) }));
+      appendLog(t("logDetect", { port: formatInputEndpoint(state.host, port), source: sourceLabel(state.source) }));
     }
   }
 
-  const port = parsePortInput();
-  if (port === null) {
+  const ep = parseEndpointInput();
+  if (!ep) {
     renderInvalidPortBanner();
     return;
   }
 
   const bundle = await invokeCmd("collect_status", {
     target: state.target,
-    host: state.host,
-    port,
+    host: ep.host,
+    port: ep.port,
   });
   applyStatusBundle(bundle, { logResult: logStatus, updateTimestamp: true });
 }
 
 async function refreshCurrentStatus({ logResult = true } = {}) {
-  const port = parsePortInput();
-  if (port === null) {
+  const ep = parseEndpointInput();
+  if (!ep) {
     renderInvalidPortBanner();
     return null;
   }
+  state.host = ep.host;
   const bundle = await invokeCmd("collect_status", {
     target: state.target,
-    host: state.host,
-    port,
+    host: ep.host,
+    port: ep.port,
   });
   applyStatusBundle(bundle, { logResult, updateTimestamp: true });
   return bundle;
 }
 
 async function performLaunch(injectProxyOverride = null) {
-  const port = parsePortInput();
-  if (port === null) {
+  const ep = parseEndpointInput();
+  if (!ep) {
     renderInvalidPortBanner();
     await openModal({
       title: t("modalErrorTitle"),
@@ -974,7 +1124,9 @@ async function performLaunch(injectProxyOverride = null) {
   }
 
   const target = state.target;
-  const host = state.host;
+  const host = ep.host;
+  const port = ep.port;
+  state.host = host;
   const name = targetDisplayName(target);
 
   let injectProxy;
@@ -1016,6 +1168,10 @@ async function performLaunch(injectProxyOverride = null) {
   }
 
   appendLog(t("logLaunchOk", { msg: res.message || name }));
+  if (injectProxy) {
+    state.settings.host = host;
+    state.settings.port = port;
+  }
 
   // Give the newly launched app a brief moment to spawn before re-probing.
   await new Promise((r) => window.setTimeout(r, 900));
@@ -1066,8 +1222,8 @@ async function handleRefreshClick() {
 }
 
 async function handleApplyClick() {
-  const port = parsePortInput();
-  if (port === null) {
+  const ep = parseEndpointInput();
+  if (!ep) {
     renderInvalidPortBanner();
     await openModal({
       title: t("modalErrorTitle"),
@@ -1081,7 +1237,9 @@ async function handleApplyClick() {
 
   await runExclusive(async () => {
     const target = state.target;
-    const host = state.host;
+    const host = ep.host;
+    const port = ep.port;
+    state.host = host;
     const pre = await invokeCmd("collect_status", { target, host, port });
     applyStatusBundle(pre, { logResult: false, updateTimestamp: true });
 
@@ -1180,8 +1338,8 @@ async function handleRollbackClick() {
 }
 
 async function handleLaunchClick() {
-  const port = parsePortInput();
-  if (port === null) {
+  const ep = parseEndpointInput();
+  if (!ep) {
     renderInvalidPortBanner();
     await openModal({
       title: t("modalErrorTitle"),
@@ -1195,7 +1353,9 @@ async function handleLaunchClick() {
 
   await runExclusive(async () => {
     const target = state.target;
-    const host = state.host;
+    const host = ep.host;
+    const port = ep.port;
+    state.host = host;
     const latest = await invokeCmd("collect_status", { target, host, port });
     applyStatusBundle(latest, { logResult: false, updateTimestamp: true });
 
@@ -1283,15 +1443,115 @@ async function handleBrowseExeClick() {
   });
 }
 
+async function handleResetExeClick() {
+  await runExclusive(async () => {
+    if (!state.settings.custom_app_paths) {
+      state.settings.custom_app_paths = { gemini: "", antigravity: "" };
+    }
+    if (!state.settings.custom_app_paths[state.target]) return;
+    state.settings.custom_app_paths[state.target] = "";
+    await persistSettings();
+    appendLog(t("logExeReset", { target: targetDisplayName() }));
+    await refreshCurrentStatus({ logResult: false });
+  });
+}
+
+function levelTag(level) {
+  switch (normalizeLevel(level)) {
+    case "ok":
+      return "[ OK ]";
+    case "warn":
+      return "[WARN]";
+    case "fail":
+      return "[FAIL]";
+    default:
+      return "[INFO]";
+  }
+}
+
+function buildDiagnosticsText() {
+  const report = state.lastReport;
+  if (!report) return "";
+  const ver = String(state.version || "2.0.0").replace(/^v/i, "");
+  const ep = parseEndpointInput();
+  const endpoint = ep
+    ? formatEndpoint(ep.host, ep.port)
+    : formatEndpoint(state.host, state.settings.port || 7897);
+  const lines = [
+    `Google AI Proxy Helper v${ver} (${state.platform})`,
+    `Target: ${state.target}`,
+    `Proxy: ${endpoint} (source: ${state.source})`,
+    `App path: ${state.resolvedExePath || "(not found)"}`,
+  ];
+  for (const item of report.items || []) {
+    lines.push(`${levelTag(item.level)} ${item.name}: ${item.detail}`);
+  }
+  const overall = report.tun_on
+    ? "TUN ON"
+    : report.ready && report.udp_warning
+      ? "READY (UDP WARNING)"
+      : report.ready
+        ? "READY"
+        : "NOT READY";
+  lines.push(`Overall: ${overall}`);
+  return lines.join("\n");
+}
+
+async function writeClipboardText(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall back to execCommand below for restricted WebView contexts.
+    }
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  area.style.pointerEvents = "none";
+  document.body.appendChild(area);
+  area.select();
+  try {
+    const ok = document.execCommand("copy");
+    if (!ok) throw new Error("execCommand('copy') returned false");
+  } finally {
+    document.body.removeChild(area);
+  }
+}
+
+async function handleCopyDiagnosticsClick() {
+  const text = buildDiagnosticsText();
+  if (!text) return;
+  try {
+    await writeClipboardText(text);
+    appendLog(t("logCopyDiagOk"));
+    if (state.copyFeedbackTimerId !== null) {
+      window.clearTimeout(state.copyFeedbackTimerId);
+    }
+    el.btnCopyDiag.textContent = t("copiedBtn");
+    state.copyFeedbackTimerId = window.setTimeout(() => {
+      state.copyFeedbackTimerId = null;
+      el.btnCopyDiag.textContent = t("copyDiagBtn");
+    }, 1800);
+  } catch (err) {
+    appendLog(t("logCopyDiagFail", { msg: formatError(err) }), "error");
+  }
+}
+
 function handlePortInput() {
   state.portText = el.portInput.value;
   state.source = "manual";
-  renderPortSource();
-  if (parsePortInput() === null) {
-    el.portInput.classList.add("is-invalid");
-  } else {
+  const ep = parseEndpointInput();
+  if (ep) {
+    state.host = ep.host;
     el.portInput.classList.remove("is-invalid");
+  } else {
+    el.portInput.classList.add("is-invalid");
   }
+  renderPortSource();
 }
 
 // ---------------------------------------------------------------------------
@@ -1302,6 +1562,7 @@ function bindEvents() {
   el.targetBtnGemini.addEventListener("click", () => void handleTargetSwitch("gemini"));
   el.targetBtnAntigravity.addEventListener("click", () => void handleTargetSwitch("antigravity"));
   el.autoRefreshSelect.addEventListener("change", () => void handleAutoRefreshChange());
+  el.btnCopyDiag.addEventListener("click", () => void handleCopyDiagnosticsClick());
   el.portInput.addEventListener("input", handlePortInput);
   el.portInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !state.busy) {
@@ -1312,6 +1573,7 @@ function bindEvents() {
   el.btnDetect.addEventListener("click", () => void handleDetectClick());
   el.optForceHttp1.addEventListener("change", () => void handleAntigravityOptionChange());
   el.optDisableQuic.addEventListener("change", () => void handleAntigravityOptionChange());
+  el.btnResetExe.addEventListener("click", () => void handleResetExeClick());
   el.btnBrowseExe.addEventListener("click", () => void handleBrowseExeClick());
   el.btnApply.addEventListener("click", () => void handleApplyClick());
   el.btnRollback.addEventListener("click", () => void handleRollbackClick());
@@ -1394,7 +1656,8 @@ async function bootstrap() {
       state.settings.selected_target = state.target;
 
       state.host = state.settings.host || "127.0.0.1";
-      state.portText = String(state.settings.port || 7897);
+      state.detectedHost = state.host;
+      state.portText = formatInputEndpoint(state.host, state.settings.port || 7897);
       el.portInput.value = state.portText;
       state.resolvedExePath = String(state.targetPaths[state.target] || "");
     }

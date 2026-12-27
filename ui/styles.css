@@ -326,6 +326,13 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.checklist-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
 .auto-refresh-control,
 .lang-control {
   display: inline-flex;
@@ -466,7 +473,7 @@ body {
 }
 
 .port-input {
-  width: 82px;
+  width: 148px;
   padding: 5px 8px;
   font-family: var(--font-mono);
   font-size: 13px;
@@ -528,12 +535,17 @@ body {
 }
 
 .exe-path-row {
-  background: var(--warn-bg);
+  background: var(--bg-log);
   margin: 0 -13px -8px;
-  padding: 8px 13px;
-  border-top: 1px solid var(--warn-border);
+  padding: 7px 13px;
+  border-top: 1px solid var(--border);
   border-bottom-left-radius: var(--radius-lg);
   border-bottom-right-radius: var(--radius-lg);
+}
+
+.exe-path-row--warn {
+  background: var(--warn-bg);
+  border-top-color: var(--warn-border);
 }
 
 .exe-path-value {
@@ -541,10 +553,21 @@ body {
   min-width: 180px;
   font-family: var(--font-mono);
   font-size: 11.5px;
-  color: var(--warn-text);
+  color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.exe-path-row--warn .exe-path-value {
+  color: var(--warn-text);
+}
+
+.exe-path-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 /* Action Bar & Buttons */

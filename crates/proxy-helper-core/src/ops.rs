@@ -163,6 +163,7 @@ pub fn find_target_exe(
                 PathBuf::from("/usr/bin/antigravity"),
                 PathBuf::from("/usr/share/antigravity/antigravity"),
                 PathBuf::from("/opt/Antigravity/antigravity"),
+                PathBuf::from("/opt/antigravity/antigravity"),
             ];
             if let Some(home) = non_empty_env_path("HOME") {
                 candidates.push(home.join(".local/bin/antigravity"));

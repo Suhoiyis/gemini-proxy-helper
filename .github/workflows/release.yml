@@ -157,8 +157,9 @@ jobs:
 
           $nsis = @(Get-ChildItem -Path target/release/bundle/nsis -Filter *.exe -ErrorAction SilentlyContinue)
           $msi = @(Get-ChildItem -Path target/release/bundle/msi -Filter *.msi -ErrorAction SilentlyContinue)
-          if ($nsis.Count -eq 0 -or $msi.Count -eq 0) {
-            throw "Expected both NSIS (.exe) and MSI (.msi) bundles under target/release/bundle (found nsis=$($nsis.Count), msi=$($msi.Count))"
+          $portable = "target/release/google-ai-proxy-helper.exe"
+          if ($nsis.Count -eq 0 -or $msi.Count -eq 0 -or -not (Test-Path $portable)) {
+            throw "Expected NSIS (.exe), MSI (.msi), and portable EXE under target/release (found nsis=$($nsis.Count), msi=$($msi.Count), portable=$(Test-Path $portable))"
           }
 
           foreach ($b in ($nsis + $msi)) {
@@ -166,6 +167,7 @@ jobs:
             Copy-Item -Path $b.FullName -Destination (Join-Path $outDir $safeName)
           }
 
+          Copy-Item -Path $portable -Destination (Join-Path $outDir "google-ai-proxy-helper-portable-windows-x86_64.exe")
           Copy-Item -Path "${{ matrix.cli_bin }}" -Destination (Join-Path $outDir "${{ matrix.cli_asset_name }}")
 
           $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
@@ -264,7 +266,7 @@ jobs:
           generate_release_notes: true
           body: |
             ### Platform Installation Notes (Unsigned / Ad-hoc Signed)
-            - **Windows (`x86_64`)**: `.exe` (NSIS installer) / `.msi` + `google-ai-proxy-helper-cli-windows-x86_64.exe`. If SmartScreen prompts, click **More info -> Run anyway**.
+            - **Windows (`x86_64`)**: `.exe` (NSIS installer) / `.msi` / portable `google-ai-proxy-helper-portable-windows-x86_64.exe` + `google-ai-proxy-helper-cli-windows-x86_64.exe`. If SmartScreen prompts, click **More info -> Run anyway**.
             - **macOS (`arm64`)**: `.dmg` + `google-ai-proxy-helper-cli-macos-arm64`. After dragging to `/Applications`, clear quarantine before first run:
               ```bash
               xattr -cr "/Applications/Google AI Proxy Helper.app"

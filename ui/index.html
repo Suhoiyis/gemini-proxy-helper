@@ -51,14 +51,17 @@
           <h2 id="checklist-heading" class="panel-title">状态检查</h2>
           <span id="updated-at" class="updated-at"></span>
         </div>
-        <div class="auto-refresh-control">
-          <label id="auto-refresh-label" for="auto-refresh-select" class="control-label">自动刷新</label>
-          <select id="auto-refresh-select" class="select-input">
-            <option value="0">关闭</option>
-            <option value="15">每 15 秒</option>
-            <option value="30" selected>每 30 秒</option>
-            <option value="60">每 1 分钟</option>
-          </select>
+        <div class="checklist-controls">
+          <button id="btn-copy-diag" type="button" class="btn btn-secondary btn-compact" disabled>复制诊断</button>
+          <div class="auto-refresh-control">
+            <label id="auto-refresh-label" for="auto-refresh-select" class="control-label">自动刷新</label>
+            <select id="auto-refresh-select" class="select-input">
+              <option value="0">关闭</option>
+              <option value="15">每 15 秒</option>
+              <option value="30" selected>每 30 秒</option>
+              <option value="60">每 1 分钟</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -75,10 +78,11 @@
           id="port-input"
           class="port-input"
           type="text"
-          inputmode="numeric"
+          inputmode="text"
           autocomplete="off"
           spellcheck="false"
-          maxlength="5"
+          maxlength="128"
+          placeholder="7897 / host:port"
           value="7897"
           aria-describedby="port-source"
         >
@@ -102,10 +106,13 @@
         </div>
       </div>
 
-      <div id="exe-path-row" class="config-row exe-path-row" hidden>
-        <span id="exe-path-label" class="field-label field-label--warn">程序路径</span>
-        <span id="exe-path-value" class="exe-path-value" title="">未自动探测到目标可执行文件</span>
-        <button id="btn-browse-exe" type="button" class="btn btn-secondary btn-compact">浏览…</button>
+      <div id="exe-path-row" class="config-row exe-path-row">
+        <span id="exe-path-label" class="field-label field-label--muted">程序路径</span>
+        <span id="exe-path-value" class="exe-path-value" title="">正在探测目标可执行文件…</span>
+        <div class="exe-path-actions">
+          <button id="btn-reset-exe" type="button" class="btn btn-secondary btn-compact" hidden>恢复自动</button>
+          <button id="btn-browse-exe" type="button" class="btn btn-secondary btn-compact">更改…</button>
+        </div>
       </div>
     </section>
 

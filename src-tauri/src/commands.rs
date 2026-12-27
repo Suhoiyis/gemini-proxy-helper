@@ -269,7 +269,7 @@ pub async fn launch_target(
     tauri::async_runtime::spawn_blocking(move || {
         let platform = current_platform();
         ensure_supported_target(target, platform)?;
-        let settings = load_current_settings(platform);
+        let mut settings = load_current_settings(platform);
         let lang = resolve_lang(&settings.language);
         let profile = profile_for(target);
         let adapter = SystemPlatform;
@@ -280,6 +280,16 @@ pub async fn launch_target(
                     t(lang, "MsgApplyFailed"),
                     &[&err_msg],
                 )));
+            }
+            if is_valid_host(&host) && port > 0 {
+                settings.host = host.trim().to_string();
+                settings.port = port;
+                settings.selected_target = target;
+                settings.antigravity_force_http1 = force_http1;
+                settings.antigravity_disable_quic = disable_quic;
+                if let Err(err) = config::save_settings(&config::settings_file(), &settings) {
+                    config::log_line(&format!("save_settings during launch failed: {err}"));
+                }
             }
         }
 
