@@ -94,6 +94,8 @@ jobs:
           Assert-CliExit @('--help') 0
           Assert-CliExit @('--status', '--port', '99999') 2
           Assert-CliExit @('--help', '--unknown') 2
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Verify CLI binary (Unix)
         if: runner.os != 'Windows'
