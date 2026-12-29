@@ -1,4 +1,4 @@
-// Google AI Proxy Helper v2.0.0 — Zero-dependency ES Module frontend (Tauri v2 withGlobalTauri)
+// Google AI Proxy Helper v0.2.0 — Zero-dependency ES Module frontend (Tauri v2 withGlobalTauri)
 
 const AUTO_REFRESH_OPTIONS = [0, 15, 30, 60];
 const MAX_LOG_ENTRIES = 200;
@@ -219,7 +219,7 @@ const COPY = {
 };
 
 const state = {
-  version: "2.0.0",
+  version: "0.2.0",
   platform: "windows",
   availableTargets: ["gemini", "antigravity"],
   dataDir: "",
@@ -817,7 +817,7 @@ function renderLaunchButton() {
 }
 
 function renderFooter() {
-  const ver = String(state.version || "2.0.0").replace(/^v/i, "");
+  const ver = String(state.version || "0.2.0").replace(/^v/i, "");
   el.footerVersion.textContent = `v${ver}`;
   el.footerDataDir.textContent = state.dataDir || "";
   el.footerDataDir.title = state.dataDir || "";
@@ -1472,7 +1472,7 @@ function levelTag(level) {
 function buildDiagnosticsText() {
   const report = state.lastReport;
   if (!report) return "";
-  const ver = String(state.version || "2.0.0").replace(/^v/i, "");
+  const ver = String(state.version || "0.2.0").replace(/^v/i, "");
   const ep = parseEndpointInput();
   const endpoint = ep
     ? formatEndpoint(ep.host, ep.port)
@@ -1623,7 +1623,7 @@ async function bootstrap() {
   await runExclusive(async () => {
     const boot = await invokeCmd("get_bootstrap_state");
     if (boot && typeof boot === "object") {
-      state.version = String(boot.version || "2.0.0");
+      state.version = String(boot.version || "0.2.0");
       state.platform = normalizePlatform(boot.platform);
       state.dataDir = String(boot.data_dir || "");
 

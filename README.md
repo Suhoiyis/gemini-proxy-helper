@@ -12,7 +12,7 @@
 [![CI](https://github.com/Suhoiyis/gemini-proxy-helper/actions/workflows/ci.yml/badge.svg)](https://github.com/Suhoiyis/gemini-proxy-helper/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)](#平台与目标支持矩阵)
 [![Stack](https://img.shields.io/badge/stack-Rust%20%2B%20Tauri%20v2-orange)](#从源码构建)
-[![Version](https://img.shields.io/badge/version-2.0.0-2ea44f)](#快速开始)
+[![Version](https://img.shields.io/badge/version-0.2.0-2ea44f)](#快速开始)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Telemetry](https://img.shields.io/badge/telemetry-none-lightgrey)](#隐私与安全)
 
@@ -197,7 +197,7 @@ cargo tauri build
 
 ```text
 google-ai-proxy-helper/
-├─ Cargo.toml                     # Cargo Workspace（v2.0.0）
+├─ Cargo.toml                     # Cargo Workspace（v0.2.0）
 ├─ crates/
 │  ├─ proxy-helper-core/          # 纯 Rust 核心库（零 GUI/Tauri 依赖）
 │  └─ proxy-helper-cli/           # 纯控制台 CLI 伴生二进制（google-ai-proxy-helper-cli）
@@ -210,7 +210,7 @@ google-ai-proxy-helper/
 │  └─ ANTIGRAVITY_RESEARCH.md     # Antigravity 网络栈调研记录
 └─ .github/workflows/
    ├─ ci.yml                      # 三端测试、CLI 冒烟（含 Linux ldd 检查）与 GUI 构建
-   └─ release.yml                 # Tag v2.* 三端打包、SHA-256 校验与 Release 发布
+   └─ release.yml                 # Tag v* 三端打包、SHA-256 校验与 Release 发布
 ```
 
 ## 免责声明与许可
